@@ -694,8 +694,8 @@ func TestDialogAndMenuWidgets(t *testing.T) {
 	code := GenerateCode(d.roots, 1000, 700)
 	for _, want := range []string{
 		"dialog.NewInformation(",
-		"var showDialog1 func(fyne.Window)",
-		"showDialog1 = func(w fyne.Window)",
+		"var showDialog1 func()",
+		"showDialog1 = func() {",
 		"fyne.NewMainMenu(",
 		`fyne.NewMenu("File"`,
 		"fyne.NewMenuItemSeparator()",
@@ -802,4 +802,187 @@ func TestRightSplitDivider(t *testing.T) {
 	if rs.offset != panelRightSplitDefault {
 		t.Fatalf("offset after reset = %v, want %v", rs.offset, panelRightSplitDefault)
 	}
+}
+
+// Event actions generate real handler bodies (instead of TODO stubs) for
+// every action kind, even when the target widget is emitted later.
+func TestEventActionsCodegen(t *testing.T) {
+	mk := func(tp model.WidgetType, name, text string) *model.WidgetNode {
+		n := model.NewNode(tp)
+		n.Name = name
+		n.Text = text
+		return n
+	}
+	setEvent := func(n *model.WidgetNode, key, action string, target *model.WidgetNode, text string) {
+		n.SetString(key+".action", action)
+		if target != nil {
+			n.SetString(key+".target", target.ID)
+		}
+		n.SetString(key+".text", text)
+	}
+
+	statusLabel := mk(model.TypeLabel, "statusLabel", "Idle")
+	nameEntry := mk(model.TypeEntry, "nameEntry", "")
+	deleteButton := mk(model.TypeButton, "deleteButton", "Delete")
+	agreeCheck := mk(model.TypeCheck, "agreeCheck", "Agree")
+	submitButton := mk(model.TypeButton, "submitButton", "Submit")
+	volumeSlider := mk(model.TypeSlider, "volumeSlider", "")
+	volumeProgress := mk(model.TypeProgress, "volumeProgress", "")
+	siteLink := mk(model.TypeHyperlink, "siteLink", "Fyne")
+	toggleButton := mk(model.TypeButton, "toggleButton", "Toggle")
+	panelLabel := mk(model.TypeLabel, "panelLabel", "Panel")
+	deleteDialog := mk(model.TypeDialog, "deleteDialog", "")
+	deleteDialog.SetString("kind", "Confirm")
+	deleteDialog.SetString("title", "Delete?")
+	deleteDialog.SetString("message", "Really delete?")
+
+	setEvent(nameEntry, "onChanged", "SetText", statusLabel, "Hello {value}!")
+	setEvent(deleteButton, "onTapped", "ShowDialog", deleteDialog, "")
+	setEvent(agreeCheck, "onChanged", "DisableWidget", submitButton, "")
+	setEvent(volumeSlider, "onChanged", "SetProgress", volumeProgress, "0.75")
+	setEvent(siteLink, "onTapped", "OpenURL", nil, "https://fyne.io")
+	setEvent(toggleButton, "onTapped", "ToggleWidget", panelLabel, "")
+
+	// Dialog deliberately last: the button handler (emitted earlier) must
+	// still reference its package-level show function.
+	roots := []*model.WidgetNode{nameEntry, statusLabel, deleteButton, agreeCheck, submitButton,
+		volumeSlider, volumeProgress, siteLink, toggleButton, panelLabel, deleteDialog}
+	code := GenerateCode(roots, 1100, 760)
+	for _, want := range []string{
+		"var onNameEntryChanged func(string)",
+		"onNameEntryChanged = func(value string) {",
+		`t.SetText("Hello " + value + "!")`,
+		"var showDeleteDialog func()",
+		"showDeleteDialog()",
+		"any(submitButton).(fyne.Disableable)",
+		"dis.Disable()",
+		"t.SetValue(0.75)",
+		`url.Parse("https://fyne.io")`,
+		"fyne.CurrentApp().OpenURL(u)",
+		"panelLabel.Visible()",
+		"panelLabel.Hide()",
+		"panelLabel.Show()",
+	} {
+		if !strings.Contains(code, want) {
+			t.Fatalf("generated code missing %q\n---\n%s", want, code)
+		}
+	}
+	if strings.Contains(code, "TODO: implement the onTapped handler for deleteButton") {
+		t.Fatal("configured action should replace the TODO stub")
+	}
+}
+
+// Split export: handler variables are declared in handlers.go; action
+// handlers are assigned (not redeclared) in the UI file.
+func TestEventActionsSplitHandlers(t *testing.T) {
+	mk := func(tp model.WidgetType, name, text string) *model.WidgetNode {
+		n := model.NewNode(tp)
+		n.Name = name
+		n.Text = text
+		return n
+	}
+	statusLabel := mk(model.TypeLabel, "statusLabel", "Idle")
+	nameEntry := mk(model.TypeEntry, "nameEntry", "")
+	deleteButton := mk(model.TypeButton, "deleteButton", "Delete")
+	deleteDialog := mk(model.TypeDialog, "deleteDialog", "")
+	deleteDialog.SetString("kind", "Information")
+	deleteDialog.SetString("title", "Hi")
+	deleteDialog.SetString("message", "There")
+	deleteButton.SetString("onTapped.action", "ShowDialog")
+	deleteButton.SetString("onTapped.target", deleteDialog.ID)
+
+	ui, handlers := GenerateCodeSplit([]*model.WidgetNode{nameEntry, statusLabel, deleteButton, deleteDialog}, 900, 640, "T", "")
+	for _, want := range []string{
+		"var onDeleteButtonTapped func()",
+		"var onNameEntryChanged func(string)",
+		"package main",
+	} {
+		if !strings.Contains(handlers, want) {
+			t.Fatalf("handlers.go missing %q\n---\n%s", want, handlers)
+		}
+	}
+	for _, want := range []string{
+		"onDeleteButtonTapped = func() {",
+		"showDeleteDialog()",
+	} {
+		if !strings.Contains(ui, want) {
+			t.Fatalf("ui code missing %q\n---\n%s", want, ui)
+		}
+	}
+	if strings.Contains(ui, "onDeleteButtonTapped :=") || strings.Contains(ui, "onNameEntryChanged :=") {
+		t.Fatalf("split mode must not redeclare handlers in ui code:\n%s", ui)
+	}
+}
+
+// The same actions fire in the Live Preview wiring.
+func TestPreviewEventActions(t *testing.T) {
+	a := test.NewApp()
+	win := a.NewWindow("preview")
+	d := NewDesigner(win)
+
+	mk := func(tp model.WidgetType, text string) *model.WidgetNode {
+		n := model.NewNode(tp)
+		n.Text = text
+		return n
+	}
+	statusLabel := mk(model.TypeLabel, "idle")
+	entry := mk(model.TypeEntry, "")
+	secretLabel := mk(model.TypeLabel, "secret")
+	hideButton := mk(model.TypeButton, "Hide")
+	dialogNode := mk(model.TypeDialog, "")
+	dialogNode.SetString("kind", "Information")
+	dialogNode.SetString("title", "Hi")
+	dialogNode.SetString("message", "Preview dialog")
+	showButton := mk(model.TypeButton, "Show")
+
+	entry.SetString("onChanged.action", "SetText")
+	entry.SetString("onChanged.target", statusLabel.ID)
+	entry.SetString("onChanged.text", "{value}")
+	hideButton.SetString("onTapped.action", "HideWidget")
+	hideButton.SetString("onTapped.target", secretLabel.ID)
+	showButton.SetString("onTapped.action", "ShowDialog")
+	showButton.SetString("onTapped.target", dialogNode.ID)
+
+	roots := []*model.WidgetNode{statusLabel, entry, secretLabel, hideButton, dialogNode, showButton}
+	objects := map[*model.WidgetNode]fyne.CanvasObject{}
+	for _, r := range roots {
+		buildObjectTracked(r, objects)
+	}
+	pw := a.NewWindow("preview-window")
+	d.wirePreviewEvents(objects, pw)
+
+	// Entry change → label text follows.
+	entryObj, ok := unwrapPreviewObj(objects[entry]).(*widget.Entry)
+	if !ok {
+		t.Fatalf("entry preview object type %T", objects[entry])
+	}
+	entryObj.OnChanged("Ada")
+	labelObj, ok := unwrapPreviewObj(objects[statusLabel]).(*widget.Label)
+	if !ok {
+		t.Fatalf("label preview object type %T", objects[statusLabel])
+	}
+	if labelObj.Text != "Ada" {
+		t.Fatalf("after entry change label = %q, want Ada", labelObj.Text)
+	}
+
+	// Button tap → target hidden.
+	hideObj, ok := unwrapPreviewObj(objects[hideButton]).(*widget.Button)
+	if !ok {
+		t.Fatalf("button preview object type %T", objects[hideButton])
+	}
+	hideObj.OnTapped()
+	if unwrapPreviewObj(objects[secretLabel]).Visible() {
+		t.Fatal("secret label should be hidden after button tap")
+	}
+
+	// Button tap → dialog appears on the preview window overlay.
+	showObj, ok := unwrapPreviewObj(objects[showButton]).(*widget.Button)
+	if !ok {
+		t.Fatalf("show button preview object type %T", objects[showButton])
+	}
+	showObj.OnTapped()
+	if pw.Canvas().Overlays().Top() == nil {
+		t.Fatal("dialog did not appear on preview window overlay")
+	}
+	_ = win
 }

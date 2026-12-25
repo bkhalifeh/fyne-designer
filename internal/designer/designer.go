@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -883,7 +884,7 @@ func (d *Designer) openProject() {
 // --- code export -----------------------------------------------------------
 
 func (d *Designer) exportCode() {
-	modeRadio := widget.NewRadioGroup([]string{"Complete program", "UI file only"}, nil)
+	modeRadio := widget.NewRadioGroup([]string{"Complete program", "UI file only", "Program + handlers.go"}, nil)
 	modeRadio.Horizontal = true
 	modeRadio.SetSelected("Complete program")
 
@@ -893,7 +894,15 @@ func (d *Designer) exportCode() {
 	entry.TextStyle = fyne.TextStyle{Monospace: true}
 
 	refreshCode := func() {
-		entry.SetText(d.generateExport(modeRadio.Selected == "UI file only"))
+		switch modeRadio.Selected {
+		case "UI file only":
+			entry.SetText(d.generateExport(true))
+		case "Program + handlers.go":
+			ui, _ := GenerateCodeSplit(d.roots, float32(d.winW), float32(d.winH), d.winTitle, d.customCode)
+			entry.SetText(ui)
+		default:
+			entry.SetText(d.generateExport(false))
+		}
 	}
 	modeRadio.OnChanged = func(string) { refreshCode() }
 	refreshCode()
@@ -913,7 +922,18 @@ func (d *Designer) exportCode() {
 				dialog.ShowError(werr, d.win)
 				return
 			}
-			dialog.ShowInformation("Saved", "Go source saved to:\n"+w.URI().Path(), d.win)
+			msg := "Go source saved to:\n" + w.URI().Path()
+			if modeRadio.Selected == "Program + handlers.go" {
+				_, handlers := GenerateCodeSplit(d.roots, float32(d.winW), float32(d.winH), d.winTitle, d.customCode)
+				dir := filepath.Dir(w.URI().Path())
+				hpath := filepath.Join(dir, "handlers.go")
+				if herr := os.WriteFile(hpath, []byte(handlers), 0644); herr != nil {
+					dialog.ShowError(herr, d.win)
+					return
+				}
+				msg += "\n\nHandlers saved to:\n" + hpath
+			}
+			dialog.ShowInformation("Saved", msg, d.win)
 		}, d.win)
 		if modeRadio.Selected == "UI file only" {
 			dlg.SetFileName("ui.go")

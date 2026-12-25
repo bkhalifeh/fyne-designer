@@ -383,13 +383,14 @@ func (d *Designer) showPreview() {
 		dialog.ShowInformation("Preview", "No running app is available for preview.", d.win)
 		return
 	}
+	objects := map[*model.WidgetNode]fyne.CanvasObject{}
 	var content fyne.CanvasObject
 	if len(d.roots) == 1 {
-		content = buildObject(d.roots[0])
+		content = buildObjectTracked(d.roots[0], objects)
 	} else {
 		box := container.NewWithoutLayout()
 		for _, n := range d.roots {
-			o := buildObject(n)
+			o := buildObjectTracked(n, objects)
 			s := d.effectiveRootSize(n)
 			o.Resize(s)
 			o.Move(fyne.NewPos(n.X, n.Y))
@@ -398,6 +399,9 @@ func (d *Designer) showPreview() {
 		content = box
 	}
 	pw := app.NewWindow(d.winTitle + " — Preview")
+	// Events work in the preview: configured actions (show dialog, hide
+	// widget, set text, open URL, ...) fire like in the exported program.
+	d.wirePreviewEvents(objects, pw)
 	pw.SetContent(content)
 	pw.Resize(fyne.NewSize(float32(d.winW), float32(d.winH)))
 	pw.Show()

@@ -41,7 +41,8 @@ edit properties in the inspector, then export ready-to-run Go code.
   fill mode, color picker with preview, icon grid picker, multi-line
   item-list editor, numeric steppers, hidden/locked/disabled state,
   variable name, X/Y/Width/Height, event handler names (`onTapped`,
-  `onChanged`, …), plus window title/size and custom-code injection when
+  `onChanged`, …) **with event actions** (below), plus window
+  title/size and custom-code injection when
   nothing is selected. Multi-selections get align/distribute/match-size
   and group-into-layout actions.
 - **Hierarchy outline** — the full widget tree with lock/hidden/multi-select
@@ -54,9 +55,19 @@ edit properties in the inspector, then export ready-to-run Go code.
   master/detail CRUD screen.
 - **Live preview** — open the design in its own window with real,
   interactive widgets (Preview button, light/dark app themes included).
-- **Export Go code** — complete runnable `package main` or a UI-only
-  `ui.go`, formatted with `go/format`, with named TODO event handlers,
-  widget comments, your custom code block, and duplicate-safe variable
+- **Event actions** — every widget event (`onTapped`, `onChanged`,
+  `onSelected`, …) can carry an action instead of a TODO stub: show a
+  dialog, show/hide/toggle a widget, enable/disable a widget, set a
+  widget's text (with `{value}` for the event value), set a progress
+  value, or open a URL. Pick the action, target widget and text in the
+  inspector's Events section. Actions run identically in the Live
+  Preview and in the exported program; leaving the action as *None*
+  keeps the classic TODO handler.
+- **Export Go code** — complete runnable `package main`, a UI-only
+  `ui.go`, or a complete program plus a separate `handlers.go` declaring
+  every event handler variable for you to implement (action handlers are
+  assigned automatically). Formatted with `go/format`, with widget
+  comments, your custom code block, and duplicate-safe variable
   names. Copy it or save it as a `.go` file.
 - **Save / Open projects** — versioned JSON (`.fyne.json`, format v2;
   v1 files are migrated automatically).
@@ -120,6 +131,7 @@ internal/designer/
                                  settings dialog, live preview
   templates.go                   starter templates (login/settings/…)
   palette.go                     clickable/draggable palette items
+  events.go                      event actions + Live Preview wiring
   panels.go                      resizable palette/inspector panels
                                  (draggable dividers, persisted widths)
   inspector.go                   searchable properties panel, typed
@@ -143,8 +155,9 @@ tree order (use Move Up/Down in the inspector to change it).
 
 - Group is composed of a title label + children, as Fyne v2.8 has no
   Group widget. Card/Center auto-wrap multiple children in a vertical box.
-- Dialogs are exported as package-level `showXxx(w fyne.Window)`
-  functions — call one with your window to display the dialog. Menu bars
+- Dialogs are exported as package-level `showXxx()` functions that find
+  the current window themselves — just call one to display the dialog.
+  Menu bars
   are exported as `*fyne.MainMenu` variables to attach with
   `w.SetMainMenu(...)` in `main()`.
 - Zoom scales widget layout, not font rendering (Fyne has no per-object

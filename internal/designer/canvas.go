@@ -560,13 +560,23 @@ func buildObject(n *model.WidgetNode) fyne.CanvasObject {
 	return buildObjectFor(nil, n, false)
 }
 
+// buildObjectTracked builds a preview object like buildObject but records
+// every built node object in the given map (used to wire preview events).
+func buildObjectTracked(n *model.WidgetNode, objects map[*model.WidgetNode]fyne.CanvasObject) fyne.CanvasObject {
+	return buildObjectForCtx(nil, objects, n, false)
+}
+
 // buildObjectFor creates the live widget. When d is non-nil, nested nodes are
 // wrapped in selectWrappers (click/drag selection) and registered in d.objects.
 func buildObjectFor(d *Designer, n *model.WidgetNode, isRoot bool) fyne.CanvasObject {
+	return buildObjectForCtx(d, nil, n, isRoot)
+}
+
+func buildObjectForCtx(d *Designer, tracked map[*model.WidgetNode]fyne.CanvasObject, n *model.WidgetNode, isRoot bool) fyne.CanvasObject {
 	if n == nil {
 		return widget.NewLabel("")
 	}
-	child := func(c *model.WidgetNode) fyne.CanvasObject { return buildObjectFor(d, c, false) }
+	child := func(c *model.WidgetNode) fyne.CanvasObject { return buildObjectForCtx(d, tracked, c, false) }
 	children := func() []fyne.CanvasObject {
 		out := make([]fyne.CanvasObject, 0, len(n.Children))
 		for _, ch := range n.Children {
@@ -722,6 +732,9 @@ func buildObjectFor(d *Designer, n *model.WidgetNode, isRoot bool) fyne.CanvasOb
 		wrapped := newSelectWrapper(d, n, obj)
 		d.objects[n] = wrapped
 		return wrapped
+	}
+	if tracked != nil {
+		tracked[n] = obj
 	}
 	return obj
 }

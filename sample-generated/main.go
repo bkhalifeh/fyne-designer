@@ -29,20 +29,14 @@ func makeUI() fyne.CanvasObject {
 	label2.Truncation = fyne.TextTruncateEllipsis
 	// entry1 (Entry)
 	entry1 := widget.NewEntry()
-	onEntry1Changed := func(string) {
-		// TODO: implement the onChanged handler for entry1.
-	}
+	var onEntry1Changed func(string)
 	entry1.OnChanged = onEntry1Changed
 	// check1 (Check)
-	onCheck1Changed := func(bool) {
-		// TODO: implement the onChanged handler for check1.
-	}
+	var onCheck1Changed func(bool)
 	check1 := widget.NewCheck("Remember me", onCheck1Changed)
 	check1.SetChecked(true)
 	// button1 (Button)
-	onButton1Tapped := func() {
-		// TODO: implement the onTapped handler for button1.
-	}
+	var onButton1Tapped func()
 	button1 := widget.NewButton("Say Hello", onButton1Tapped)
 	// vbox1 (VBox)
 	vbox1 := container.NewVBox(label1, label2, entry1, check1, button1)
@@ -52,9 +46,7 @@ func makeUI() fyne.CanvasObject {
 	label3.Truncation = fyne.TextTruncateEllipsis
 	// entry2 (Entry)
 	entry2 := widget.NewEntry()
-	onEntry2Changed := func(string) {
-		// TODO: implement the onChanged handler for entry2.
-	}
+	var onEntry2Changed func(string)
 	entry2.OnChanged = onEntry2Changed
 	// label4 (Label)
 	label4 := widget.NewLabelWithStyle("Role:", fyne.TextAlignLeading, fyne.TextStyle{})
@@ -62,18 +54,14 @@ func makeUI() fyne.CanvasObject {
 	label4.Truncation = fyne.TextTruncateEllipsis
 	// entry3 (Entry)
 	entry3 := widget.NewEntry()
-	onEntry3Changed := func(string) {
-		// TODO: implement the onChanged handler for entry3.
-	}
+	var onEntry3Changed func(string)
 	entry3.OnChanged = onEntry3Changed
 	// label5 (Label)
 	label5 := widget.NewLabelWithStyle("Active:", fyne.TextAlignLeading, fyne.TextStyle{})
 	label5.Wrapping = fyne.TextWrapOff
 	label5.Truncation = fyne.TextTruncateEllipsis
 	// check2 (Check)
-	onCheck2Changed := func(bool) {
-		// TODO: implement the onChanged handler for check2.
-	}
+	var onCheck2Changed func(bool)
 	check2 := widget.NewCheck("", onCheck2Changed)
 	check2.SetChecked(true)
 	// grid1 (Grid)
@@ -83,23 +71,17 @@ func makeUI() fyne.CanvasObject {
 	label6.Wrapping = fyne.TextWrapOff
 	label6.Truncation = fyne.TextTruncateEllipsis
 	// button2 (Button)
-	onButton2Tapped := func() {
-		// TODO: implement the onTapped handler for button2.
-	}
+	var onButton2Tapped func()
 	button2 := widget.NewButton("OK", onButton2Tapped)
 	// vbox2 (VBox)
 	vbox2 := container.NewVBox(label6, button2)
 	// card1 (Card)
 	card1 := widget.NewCard("Profile", "Designer preview", vbox2)
 	// button3 (Button)
-	onButton3Tapped := func() {
-		// TODO: implement the onTapped handler for button3.
-	}
+	var onButton3Tapped func()
 	button3 := widget.NewButton("Save", onButton3Tapped)
 	// button4 (Button)
-	onButton4Tapped := func() {
-		// TODO: implement the onTapped handler for button4.
-	}
+	var onButton4Tapped func()
 	button4 := widget.NewButton("Cancel", onButton4Tapped)
 	// icon1 (Icon)
 	icon1 := widget.NewIcon(theme.HomeIcon())
@@ -114,6 +96,33 @@ func makeUI() fyne.CanvasObject {
 	label7 := widget.NewLabelWithStyle("Tip: click a palette item to add it (or drag it onto the canvas), then edit properties on the right.", fyne.TextAlignLeading, fyne.TextStyle{})
 	label7.Wrapping = fyne.TextWrapOff
 	label7.Truncation = fyne.TextTruncateEllipsis
+	onEntry1Changed = func(string) {
+		// TODO: implement the onChanged handler for entry1.
+	}
+	onCheck1Changed = func(bool) {
+		// TODO: implement the onChanged handler for check1.
+	}
+	onButton1Tapped = func() {
+		// TODO: implement the onTapped handler for button1.
+	}
+	onEntry2Changed = func(string) {
+		// TODO: implement the onChanged handler for entry2.
+	}
+	onEntry3Changed = func(string) {
+		// TODO: implement the onChanged handler for entry3.
+	}
+	onCheck2Changed = func(bool) {
+		// TODO: implement the onChanged handler for check2.
+	}
+	onButton2Tapped = func() {
+		// TODO: implement the onTapped handler for button2.
+	}
+	onButton3Tapped = func() {
+		// TODO: implement the onTapped handler for button3.
+	}
+	onButton4Tapped = func() {
+		// TODO: implement the onTapped handler for button4.
+	}
 	content := container.NewWithoutLayout()
 	vbox1.Move(fyne.NewPos(30, 30))
 	vbox1.Resize(fyne.NewSize(400, 250))

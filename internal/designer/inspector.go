@@ -379,7 +379,7 @@ func (d *Designer) propertyEditor(n *model.WidgetNode, pd model.PropertyDef) fyn
 		if strings.HasPrefix(pd.Key, "on") {
 			info := widget.NewButton("?", func() { d.showEventInfo(n, pd) })
 			e.OnChanged = func(s string) { d.applyProp(n, pd, s, false) }
-			return labeledRow(pd.Label, container.NewHBox(e, info))
+			return d.eventEditor(n, pd, labeledRow(pd.Label, container.NewHBox(e, info)))
 		}
 		e.OnChanged = func(s string) { d.applyProp(n, pd, s, false) }
 		return labeledRow(pd.Label, e)
@@ -544,10 +544,68 @@ func (d *Designer) optionsEditor(n *model.WidgetNode, pd model.PropertyDef) fyne
 	return container.NewHBox(e, edit)
 }
 
+// eventEditor adds Action / Target / Text controls under an event's
+// handler-name row. The chosen action is executed by the generated code
+// and by the Live Preview (see nodeEventConfig).
+func (d *Designer) eventEditor(n *model.WidgetNode, pd model.PropertyDef, handlerRow fyne.CanvasObject) fyne.CanvasObject {
+	cfg := nodeEventConfig(n, pd.Key)
+
+	actionPD := model.PropertyDef{Key: pd.Key + ".action", Label: pd.Label + " action"}
+	actionSel := widget.NewSelect(eventActions, func(s string) { d.applyProp(n, actionPD, s, false) })
+	actionSel.SetSelected(cfg.Action)
+	actionRow := labeledRow("Action", actionSel)
+
+	// Target widget picker (stored by node ID).
+	labels := []string{"(none)"}
+	ids := []string{""}
+	selectedIdx := 0
+	for _, tn := range flattenNodes(d.roots) {
+		labels = append(labels, eventTargetLabel(tn))
+		ids = append(ids, tn.ID)
+		if tn.ID == cfg.TargetID {
+			selectedIdx = len(labels) - 1
+		}
+	}
+	targetPD := model.PropertyDef{Key: pd.Key + ".target", Label: pd.Label + " target"}
+	var targetSel *widget.Select
+	targetSel = widget.NewSelect(labels, func(string) {
+		if idx := targetSel.SelectedIndex(); idx >= 0 && idx < len(ids) {
+			d.applyProp(n, targetPD, ids[idx], false)
+		}
+	})
+	if selectedIdx > 0 {
+		targetSel.SetSelected(labels[selectedIdx])
+	}
+	targetRow := labeledRow("Target", targetSel)
+
+	textPD := model.PropertyDef{Key: pd.Key + ".text", Label: pd.Label + " text"}
+	textEntry := widget.NewEntry()
+	textEntry.SetText(cfg.Text)
+	textEntry.SetPlaceHolder("Text, URL or number ({value} = event value)")
+	textEntry.OnChanged = func(s string) { d.applyProp(n, textPD, s, false) }
+	textRow := labeledRow("Text", textEntry)
+
+	return container.NewVBox(handlerRow, actionRow, targetRow, textRow)
+}
+
+func eventTargetLabel(n *model.WidgetNode) string {
+	display := n.Name
+	if display == "" {
+		display = n.Text
+	}
+	if display == "" {
+		display = string(n.Type)
+	}
+	if runes := []rune(display); len(runes) > 22 {
+		display = string(runes[:22]) + "…"
+	}
+	return fmt.Sprintf("%s (%s)", display, n.Type)
+}
+
 func (d *Designer) showEventInfo(n *model.WidgetNode, pd model.PropertyDef) {
 	sig := eventSignature(n, pd.Key)
 	name := defaultHandlerName(n, pd.Key)
-	msg := fmt.Sprintf("Generated handler:\n\n%s := %s\n\nLeave the field blank for an auto-generated TODO handler, or type a valid Go identifier to use your own function variable with this name.", name, sig)
+	msg := fmt.Sprintf("Generated handler:\n\n%s := %s\n\nLeave the field blank for an auto-generated TODO handler, or type a valid Go identifier to use your own function variable with this name.\n\nOr pick an Action below the handler name to make the exported code (and the Live Preview) perform it automatically.", name, sig)
 	dialog.ShowInformation("Event: "+pd.Label, msg, d.win)
 }
 
