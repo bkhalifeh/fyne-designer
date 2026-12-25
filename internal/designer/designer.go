@@ -38,6 +38,7 @@ type Designer struct {
 
 	canvas          *DesignCanvas
 	canvasScroll    *container.Scroll
+	panels          *panelSplit
 	inspectorBox    *fyne.Container
 	inspectorScroll *container.Scroll
 	inspectorSearch *widget.Entry
@@ -137,7 +138,11 @@ func (d *Designer) buildLayout() fyne.CanvasObject {
 
 	d.canvasScroll = container.NewScroll(d.canvas)
 
-	return container.NewBorder(toolbar, d.status, paletteScroll, right, d.canvasScroll)
+	// Resizable side panels: palette (left) and inspector/outline (right)
+	// are separated from the canvas by draggable dividers. A plain
+	// Border would squeeze both panels to their (tiny) minimum widths.
+	d.panels = newPanelSplit(paletteScroll, d.canvasScroll, right)
+	return container.NewBorder(toolbar, d.status, nil, nil, d.panels)
 }
 
 func (d *Designer) buildToolbar() fyne.CanvasObject {

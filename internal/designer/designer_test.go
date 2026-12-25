@@ -378,3 +378,52 @@ func TestDesignerImprovements(t *testing.T) {
 		t.Fatal("round trip lost roots")
 	}
 }
+
+func TestPanelSplittersResize(t *testing.T) {
+	a := test.NewApp()
+	win := a.NewWindow("panels")
+	d := NewDesigner(win)
+	if d.panels == nil {
+		t.Fatal("panel split not created")
+	}
+	content := win.Content()
+	content.Resize(fyne.NewSize(1600, 1000))
+	if d.panels.dividerL == nil || d.panels.dividerR == nil {
+		t.Fatal("panel dividers not created")
+	}
+	// Default widths: palette 220, inspector 320.
+	if d.panels.leftW != panelLeftDefaultW || d.panels.rightW != panelRightDefaultW {
+		t.Fatalf("defaults: left=%v right=%v", d.panels.leftW, d.panels.rightW)
+	}
+	// Dragging the right divider 80px left widens the inspector by 80.
+	d.panels.dividerR.Dragged(&fyne.DragEvent{Dragged: fyne.NewDelta(-80, 0)})
+	if d.panels.rightW != panelRightDefaultW+80 {
+		t.Fatalf("right drag: rightW=%v", d.panels.rightW)
+	}
+	// Right panel now ends flush with the content's right edge.
+	if got := d.panels.right.Position().X + d.panels.right.Size().Width; got != 1600 {
+		t.Fatalf("right panel right edge = %v, want 1600", got)
+	}
+	// Dragging the left divider 50px right widens the palette by 50.
+	d.panels.dividerL.Dragged(&fyne.DragEvent{Dragged: fyne.NewDelta(50, 0)})
+	if d.panels.leftW != panelLeftDefaultW+50 {
+		t.Fatalf("left drag: leftW=%v", d.panels.leftW)
+	}
+	if got := d.panels.left.Position().X + d.panels.left.Size().Width; got != panelLeftDefaultW+50 {
+		t.Fatalf("left panel right edge = %v, want %v", got, panelLeftDefaultW+50)
+	}
+	// Excessive drags clamp at the minimums.
+	d.panels.dividerR.Dragged(&fyne.DragEvent{Dragged: fyne.NewDelta(-5000, 0)})
+	if d.panels.rightW <= panelRightMinW {
+		t.Fatalf("right panel should clamp at/above min, got %v", d.panels.rightW)
+	}
+	// Double-clicking a divider resets that panel to its default width.
+	d.panels.dividerR.DoubleTapped(nil)
+	if d.panels.rightW != panelRightDefaultW {
+		t.Fatalf("double-tap reset: rightW=%v", d.panels.rightW)
+	}
+	d.panels.dividerL.DoubleTapped(nil)
+	if d.panels.leftW != panelLeftDefaultW {
+		t.Fatalf("double-tap reset: leftW=%v", d.panels.leftW)
+	}
+}
