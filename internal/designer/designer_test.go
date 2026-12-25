@@ -1,0 +1,380 @@
+package designer
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+
+	"github.com/example/fynedesigner/internal/model"
+)
+
+func TestDesignerHeadless(t *testing.T) {
+	a := test.NewApp()
+	win := a.NewWindow("test")
+	d := NewDesigner(win)
+
+	if len(d.roots) == 0 {
+		t.Fatal("demo project did not load")
+	}
+	if got := countNodes(d.roots); got < 10 {
+		t.Fatalf("demo has too few widgets: %d", got)
+	}
+
+	// Every palette type must build into a live widget.
+	for _, ty := range model.PaletteOrder {
+		n := model.NewNode(ty)
+		n.Text = model.DefaultText(ty)
+		applyTypeDefaults(n)
+		if ty == model.TypeGrid {
+			n.SetInt("columns", 3)
+		}
+		obj := buildObject(n)
+		if obj == nil {
+			t.Fatalf("buildObject(%s) returned nil", ty)
+		}
+		_ = obj.MinSize()
+	}
+
+	// Add a button (cascaded), check selection, then drag it.
+	before := len(d.roots)
+	d.addWidget(model.TypeButton, nil)
+	if len(d.roots) != before+1 {
+		t.Fatalf("addWidget: roots %d -> %d", before, len(d.roots))
+	}
+	if d.selected == nil || d.selected.Type != model.TypeButton {
+		t.Fatalf("expected Button selected, got %v", d.selected)
+	}
+	d.canvas.rebuild()
+	last := d.canvas.entries[len(d.canvas.entries)-1]
+	ox, oy := last.node.X, last.node.Y
+	d.snapEnabled = false // exact-delta assertion; snapping is covered separately
+	last.wrap.Dragged(&fyne.DragEvent{Dragged: fyne.NewDelta(15, 20)})
+	last.wrap.DragEnd()
+	if last.node.X != ox+15 || last.node.Y != oy+20 {
+		t.Fatalf("drag did not move node: (%v,%v) -> (%v,%v)", ox, oy, last.node.X, last.node.Y)
+	}
+
+	// Palette drag & drop.
+	before = len(d.roots)
+	d.paletteDrag(model.TypeLabel, &fyne.DragEvent{PointEvent: fyne.PointEvent{AbsolutePosition: fyne.NewPos(980, 690)}})
+	d.paletteDragEnd()
+	if len(d.roots) != before+1 {
+		t.Fatalf("palette drag: roots %d -> %d", before, len(d.roots))
+	}
+
+	// Duplicate then delete the duplicate.
+	before = len(d.roots)
+	d.duplicateSelected()
+	if len(d.roots) != before+1 {
+		t.Fatalf("duplicate: roots %d -> %d", before, len(d.roots))
+	}
+	d.deleteSelected()
+	if len(d.roots) != before {
+		t.Fatalf("delete: roots %d -> %d", before, len(d.roots))
+	}
+
+	// JSON project round-trip.
+	p := d.project()
+	d.newProject()
+	if len(d.roots) != 0 {
+		t.Fatalf("newProject not empty: %d roots", len(d.roots))
+	}
+	d.applyProject(p)
+	if len(d.roots) == 0 {
+		t.Fatal("applyProject lost the nodes")
+	}
+
+	// Code generation contains the expected fragments.
+	code := GenerateCode(d.roots, 900, 640)
+	for _, want := range []string{
+		"package main",
+		"func makeUI() fyne.CanvasObject",
+		"widget.NewButton",
+		"widget.NewLabel",
+		"container.NewVBox",
+		"fyne.NewSize(900, 640)",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated code missing %q", want)
+		}
+	}
+
+	// Persist the demo generation for an external compile check.
+	dir := filepath.Join("..", "..", "_genout")
+	if err := os.MkdirAll(dir, 0755); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte(code), 0644)
+	}
+}
+
+func TestDesignerImprovements(t *testing.T) {
+	a := test.NewApp()
+	win := a.NewWindow("improvements")
+	d := NewDesigner(win)
+	if len(d.roots) == 0 {
+		t.Fatal("demo did not load")
+	}
+
+	// Undo / redo across a project replacement.
+	d.newProject()
+	if len(d.roots) != 0 {
+		t.Fatalf("newProject roots=%d, want 0", len(d.roots))
+	}
+	d.undo()
+	if len(d.roots) == 0 {
+		t.Fatal("undo did not restore demo")
+	}
+	d.redo()
+	if len(d.roots) != 0 {
+		t.Fatal("redo did not re-apply new project")
+	}
+	d.undo()
+
+	// Copy / paste / cut with fresh IDs.
+	d.setSelected(d.roots[0])
+	srcID := d.roots[0].ID
+	before := len(d.roots)
+	beforeKids := len(d.roots[0].Children)
+	d.copySelected()
+	d.pasteClipboard() // selected root is a VBox, so the clone goes inside it
+	if len(d.roots) != before || len(d.roots[0].Children) != beforeKids+1 {
+		t.Fatalf("paste: roots %d->%d children %d->%d", before, len(d.roots), beforeKids, len(d.roots[0].Children))
+	}
+	if d.selected == nil || d.selected.ID == srcID {
+		t.Fatalf("paste did not create a fresh clone: %v", d.selected)
+	}
+	d.cutSelected()
+	if len(d.roots) != before || len(d.roots[0].Children) != beforeKids {
+		t.Fatalf("cut: roots=%d children=%d, want %d/%d", len(d.roots), len(d.roots[0].Children), before, beforeKids)
+	}
+
+	// Clicking the palette with a container selected adds inside it.
+	// (Demo root order: VBox, Grid, Card, HBox, Label)
+	vbox := d.roots[0]
+	kidsBefore := len(vbox.Children)
+	d.setSelected(vbox)
+	d.addWidget(model.TypeLabel, nil)
+	if len(vbox.Children) != kidsBefore+1 {
+		t.Fatalf("add inside VBox: children %d -> %d", kidsBefore, len(vbox.Children))
+	}
+	if d.selected == nil || d.selected.Type != model.TypeLabel {
+		t.Fatalf("expected new label selected, got %v", d.selected)
+	}
+
+	// Nested widgets are wrapped for direct selection.
+	d.canvas.rebuild()
+	child := vbox.Children[0]
+	if _, ok := d.objects[child].(*selectWrapper); !ok {
+		t.Fatalf("nested child object is %T, want *selectWrapper", d.objects[child])
+	}
+	if sw, ok := d.objects[child].(*selectWrapper); ok {
+		sw.interactionTapped(&fyne.PointEvent{})
+		if d.selected != child {
+			t.Fatalf("nested tap selected %v, want child %v", d.selected, child)
+		}
+	}
+
+	// Resize handles change model size.
+	pos := fyne.NewPos(500, 300)
+	d.addWidget(model.TypeButton, &pos)
+	entry := d.canvas.entryFor(d.selected)
+	if entry == nil {
+		t.Fatal("no canvas entry for resized button")
+	}
+	d.snapEnabled = false
+	w0, h0 := d.selected.W, d.selected.H
+	if w0 == 0 {
+		w0 = d.effectiveRootSize(d.selected).Width
+	}
+	if h0 == 0 {
+		h0 = d.effectiveRootSize(d.selected).Height
+	}
+	entry.wrap.resizeBy(handleSE, fyne.NewDelta(30, 20))
+	if d.selected.W != w0+30 || d.selected.H != h0+20 {
+		t.Fatalf("resize: (%v,%v) -> (%v,%v)", w0, h0, d.selected.W, d.selected.H)
+	}
+	entry.wrap.finishDragInteraction()
+
+	// Grid snapping.
+	d.snapEnabled = true
+	d.gridSize = 5
+	if got := d.gridSnap(103); got != 105 {
+		t.Fatalf("gridSnap(103)=%v, want 105", got)
+	}
+
+	// Multi-select align + group + undo group.
+	d.newProject()
+	p1, p2, p3 := fyne.NewPos(0, 0), fyne.NewPos(100, 50), fyne.NewPos(50, 100)
+	d.addWidget(model.TypeLabel, &p1)
+	d.addWidget(model.TypeButton, &p2)
+	d.addWidget(model.TypeEntry, &p3)
+	d.setSelectedNodes(d.roots, d.roots[0])
+	d.alignSelected("left")
+	for _, n := range d.roots {
+		if n.X != 0 {
+			t.Fatalf("align left: X=%v", n.X)
+		}
+	}
+	d.alignSelected("top")
+	for _, n := range d.roots {
+		if n.Y != 0 {
+			t.Fatalf("align top: Y=%v", n.Y)
+		}
+	}
+	d.groupSelectedInto(model.TypeVBox)
+	if len(d.roots) != 1 || len(d.roots[0].Children) != 3 {
+		t.Fatalf("group: roots=%d children=%d", len(d.roots), len(d.roots[0].Children))
+	}
+	d.undo()
+	if len(d.roots) != 3 {
+		t.Fatalf("undo group: roots=%d, want 3", len(d.roots))
+	}
+
+	// Reparent root -> container -> canvas.
+	boxPos, labPos := fyne.NewPos(10, 10), fyne.NewPos(320, 320)
+	d.addWidget(model.TypeVBox, &boxPos)
+	box := d.selected
+	d.addWidget(model.TypeLabel, &labPos)
+	lab := d.selected
+	if !d.reparentNode(lab, box, 0, false) {
+		t.Fatal("reparent label into VBox failed")
+	}
+	if len(box.Children) != 1 || d.isRoot(lab) {
+		t.Fatal("label not nested after reparent")
+	}
+	d.setSelected(lab)
+	d.moveSelectedToCanvas()
+	if !d.isRoot(lab) {
+		t.Fatal("label not back on canvas")
+	}
+
+	// Templates build and generate.
+	templates := map[string][]*model.WidgetNode{
+		"login":     loginNodes(),
+		"settings":  settingsNodes(),
+		"dashboard": dashboardNodes(),
+		"crud":      crudNodes(),
+	}
+	for name, nodes := range templates {
+		if len(nodes) == 0 {
+			t.Fatalf("template %s empty", name)
+		}
+		for _, n := range nodes {
+			obj := buildObjectFor(d, n, true)
+			if obj == nil {
+				t.Fatalf("template %s root %s built nil", name, n.Type)
+			}
+			_ = obj.MinSize()
+		}
+		code := GenerateCode(nodes, 900, 640)
+		if !strings.Contains(code, "func makeUI()") {
+			t.Fatalf("template %s generated code missing makeUI", name)
+		}
+		outDir := filepath.Join("..", "..", "_genout2", name)
+		if err := os.MkdirAll(outDir, 0755); err == nil {
+			_ = os.WriteFile(filepath.Join(outDir, "main.go"), []byte(code), 0644)
+		}
+	}
+	settingsCode := GenerateCode(templates["settings"], 900, 640)
+	for _, want := range []string{"container.NewAppTabs", "widget.NewSelect", "tile"} {
+		_ = want
+	}
+	if !strings.Contains(settingsCode, "container.NewAppTabs") {
+		t.Error("settings code missing AppTabs")
+	}
+	loginCode := GenerateCode(templates["login"], 900, 640)
+	if !strings.Contains(loginCode, "widget.NewPasswordEntry") || !strings.Contains(loginCode, "url.Parse") {
+		t.Error("login code missing password entry or hyperlink URL parse")
+	}
+	dashCode := GenerateCode(templates["dashboard"], 900, 640)
+	if !strings.Contains(dashCode, "widget.NewTableWithHeaders") {
+		t.Error("dashboard code missing table with headers")
+	}
+	crudCode := GenerateCode(templates["crud"], 900, 640)
+	if !strings.Contains(crudCode, "widget.NewForm(") {
+		t.Error("crud code missing form")
+	}
+
+	// UI-only export mode has no main().
+	uiCode := GenerateCodeMode(templates["login"], 480, 620, "Login", "", ExportUIFile)
+	if strings.Contains(uiCode, "func main()") || strings.Contains(uiCode, "fyne.io/fyne/v2/app") {
+		t.Error("UI-only export unexpectedly contains main/app import")
+	}
+	if !strings.Contains(uiCode, "func makeUI() fyne.CanvasObject") {
+		t.Error("UI-only export missing makeUI")
+	}
+
+	// Custom code + hidden/disabled/explicit-size emission.
+	custom := GenerateCodeForProject(templates["login"], 480, 620, "Login", "extra := 42\n_ = extra")
+	if !strings.Contains(custom, "BEGIN CUSTOM CODE") || !strings.Contains(custom, "extra := 42") {
+		t.Error("custom code not inserted")
+	}
+	root := mkNode(model.TypeVBox, "")
+	root.Name = "root"
+	childBtn := mkNode(model.TypeButton, "Go")
+	childBtn.Name = "goButton"
+	childBtn.W, childBtn.H = 120, 40
+	childBtn.SetBool("disabled", true)
+	childBtn.SetBool("hidden", true)
+	root.Children = []*model.WidgetNode{childBtn}
+	stateCode := GenerateCode([]*model.WidgetNode{root}, 400, 300)
+	for _, want := range []string{"goButton.Disable()", "container.NewGridWrap(fyne.NewSize(120, 40), goButton)", "Hide()"} {
+		if !strings.Contains(stateCode, want) {
+			t.Errorf("state code missing %q", want)
+		}
+	}
+
+	// Advanced widgets (canvas shapes, custom snippet, data widgets).
+	rect := mkNode(model.TypeRectangle, "")
+	rect.SetString("fillColor", "#FF8800")
+	rect.SetFloat("cornerRadius", 6)
+	circle := mkNode(model.TypeCircle, "")
+	circle.SetString("strokeColor", "Foreground")
+	circle.SetFloat("strokeWidth", 2)
+	line := mkNode(model.TypeLine, "")
+	textObj := mkNode(model.TypeCanvasText, "Hello")
+	textObj.SetBool("bold", true)
+	customObj := mkNode(model.TypeCustom, "")
+	customObj.SetString("constructor", "widget.NewLabel(\"from custom\")")
+	link := mkNode(model.TypeHyperlink, "Fyne")
+	dateObj := mkNode(model.TypeDateEntry, "")
+	dateObj.SetString("placeholder", "Pick a date")
+	spacerBox := mkNode(model.TypeHBox, "")
+	spacerBox.Children = []*model.WidgetNode{mkNode(model.TypeSpacer, ""), mkNode(model.TypeButton, "After Spacer")}
+	tableObj := mkNode(model.TypeTable, "")
+	tableObj.SetBool("headers", true)
+	treeObj := mkNode(model.TypeTree, "")
+	fruit := mkNode(model.TypeLabel, "Fruits")
+	fruit.Children = []*model.WidgetNode{mkNode(model.TypeLabel, "Apple"), mkNode(model.TypeLabel, "Pear")}
+	treeObj.Children = []*model.WidgetNode{fruit, mkNode(model.TypeLabel, "Vegetables")}
+	advNodes := []*model.WidgetNode{
+		put(rect, 10, 10, 150, 95), put(circle, 180, 10, 100, 100), put(line, 300, 10, 140, 90),
+		put(textObj, 10, 130, 200, 40), put(customObj, 230, 130, 200, 60), put(link, 450, 130, 160, 40),
+		put(dateObj, 10, 200, 220, 40), put(spacerBox, 10, 260, 300, 50), put(tableObj, 10, 330, 340, 190),
+		put(treeObj, 380, 330, 260, 190),
+	}
+	advCode := GenerateCode(advNodes, 800, 600)
+	for _, want := range []string{"canvas.NewRectangle", "color.NRGBA{R: 255, G: 136, B: 0", "canvas.NewCircle", "canvas.NewLine", "canvas.NewText", "widget.NewLabel(\"from custom\")", "url.Parse", "widget.NewDateEntry", "layout.NewSpacer", "widget.NewTreeWithStrings"} {
+		if !strings.Contains(advCode, want) {
+			t.Errorf("advanced code missing %q", want)
+		}
+	}
+	outDir := filepath.Join("..", "..", "_genout2", "advanced")
+	if err := os.MkdirAll(outDir, 0755); err == nil {
+		_ = os.WriteFile(filepath.Join(outDir, "main.go"), []byte(advCode), 0644)
+	}
+
+	// Project version + round trip.
+	d.loadTemplate("RoundTrip", 800, 600, loginNodes())
+	if d.project().Version != projectVersion {
+		t.Fatalf("project version=%d, want %d", d.project().Version, projectVersion)
+	}
+	p := d.project()
+	d.applyProject(p)
+	if len(d.roots) == 0 {
+		t.Fatal("round trip lost roots")
+	}
+}

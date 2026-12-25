@@ -1,0 +1,142 @@
+# Fyne Designer
+
+A **drag & drop visual designer for [Fyne](https://fyne.io) (Go)** — think
+*Qt Designer, but for Fyne*. Build your UI by dragging widgets onto a canvas,
+edit properties in the inspector, then export ready-to-run Go code.
+
+![toolkit](https://img.shields.io/badge/built%20with-Fyne%20v2.8.5-blue) ![go](https://img.shields.io/badge/Go-1.24+-00ADD8)
+
+## Features
+
+- **Widget palette** (left) — Containers (VBox, HBox, Grid, Center, Card,
+  Group, AppTabs, Accordion, Form), Widgets (Label, Button, Entry,
+  Password/Multi-line/Date entries, Check, Radio, Select, Slider,
+  ProgressBar, Icon, Image, Hyperlink, Separator, Spacer), Data (List,
+  Table, Tree), Canvas primitives (Rectangle, Circle, Line, CanvasText),
+  and a Custom-code widget. *Click to add, drag onto the canvas, or drag
+  onto a container to insert inside it.*
+- **Design canvas** (center) — freely positioned top-level widgets with:
+  - drag to move, corner/edge handles to resize (aspect preserved for
+    icons/images/circles),
+  - grid + alignment snapping with guide lines,
+  - rubber-band multi-selection, zoom, fit-to-view, device presets
+    (Desktop/Tablet/Phone) and rulers (Canvas Settings),
+  - drag any widget onto a container to reparent it; drag a nested widget
+    out to the canvas to unparent it.
+- **Direct nested editing** — click any nested widget to select it
+  (double-click a container to enter its first child), with a breadcrumb
+  path in the inspector.
+- **Properties inspector** (right) — searchable, grouped editors:
+  text/placeholder, alignment/wrap/truncation/importance, button
+  icon/importance/placement, slider step/orientation, image file picker +
+  fill mode, color picker with preview, icon grid picker, multi-line
+  item-list editor, numeric steppers, hidden/locked/disabled state,
+  variable name, X/Y/Width/Height, event handler names (`onTapped`,
+  `onChanged`, …), plus window title/size and custom-code injection when
+  nothing is selected. Multi-selections get align/distribute/match-size
+  and group-into-layout actions.
+- **Hierarchy outline** — the full widget tree with lock/hidden/multi-select
+  indicators; click to select any depth.
+- **History & clipboard** — undo/redo (`Ctrl+Z/Y`), copy/cut/paste,
+  duplicate (`Ctrl+D`), arrow-key nudging (Shift = ×10), select-all
+  (`Ctrl+A`), Delete, Esc. Recent projects and an autosave/recovery copy
+  are kept in app preferences; closing with unsaved changes asks first.
+- **Templates** — Sample UI, Login, Settings-with-Tabs, Dashboard, and a
+  master/detail CRUD screen.
+- **Live preview** — open the design in its own window with real,
+  interactive widgets (Preview button, light/dark app themes included).
+- **Export Go code** — complete runnable `package main` or a UI-only
+  `ui.go`, formatted with `go/format`, with named TODO event handlers,
+  widget comments, your custom code block, and duplicate-safe variable
+  names. Copy it or save it as a `.go` file.
+- **Save / Open projects** — versioned JSON (`.fyne.json`, format v2;
+  v1 files are migrated automatically).
+
+## Running it
+
+Requirements: Go 1.24+ and a C compiler. On Linux you also need the usual
+Fyne/OpenGL development libraries (the `fyne` docs list them per distro);
+macOS and Windows work out of the box with a C compiler installed.
+
+```sh
+git clone <this project> && cd fyne-designer
+go mod tidy
+go run .
+```
+
+Or build a binary:
+
+```sh
+go build -o fyne-designer .
+./fyne-designer
+```
+
+### Packaging (optional)
+
+With the [Fyne CLI](https://developer.fyne.io/started/packaging/) you can
+produce installers / app bundles:
+
+```sh
+go install fyne.io/fyne/v2/cmd/fyne@latest
+fyne package -os darwin   # or windows / linux
+```
+
+## Example output
+
+`sample-generated/main.go` is the code exported from the built-in
+**Sample UI** project — a complete program you can run with `go run`.
+
+## Project layout
+
+```
+main.go                          app entry point
+internal/model/
+  model.go                       serializable widget tree (WidgetNode),
+                                 color parsing helpers
+  registry.go                    widget catalogue: factories + property defs
+internal/designer/
+  designer.go                    window assembly, toolbars, shortcuts,
+                                 save/open/export, palette drag & drop,
+                                 demo project
+  canvas.go                      design surface: zoom, rulers, guides,
+                                 rubber-band selection, resize handles,
+                                 live widget builder
+  interactions.go                nested select wrappers, event catchers,
+                                 drag-into-container, drop targeting
+  selection_ops.go               tree operations: reparent, wrap, group,
+                                 align, distribute, sibling/z-order moves
+  history.go                     undo/redo, clipboard, recent projects,
+                                 autosave/recovery
+  view.go                        zoom/device presets, snapping, canvas
+                                 settings dialog, live preview
+  templates.go                   starter templates (login/settings/…)
+  palette.go                     clickable/draggable palette items
+  inspector.go                   searchable properties panel, typed
+                                 editors, multi-selection actions
+  hierarchy.go                   outline tree list
+  codegen.go                     model -> Fyne Go source generator
+  designer_test.go               headless tests (Fyne test driver)
+sample-generated/main.go         example of exported code
+```
+
+## How it works
+
+The designer keeps an in-memory tree of `WidgetNode`s. The canvas renders
+that tree with real Fyne widgets (so what you see is close to what you get),
+wrapped in draggable/selectable shells. The **same tree** drives the
+outline, the inspector, undo history, JSON persistence, and the Go code
+generator — there is a single source of truth. Focus/tab order follows
+tree order (use Move Up/Down in the inspector to change it).
+
+## Known limitations
+
+- Card/Center hold a single child (first child wins); Group is composed of
+  a title label + children, as Fyne v2.8 has no Group widget.
+- Tree data is exported two levels deep (root items and their children).
+- Zoom scales widget layout, not font rendering (Fyne has no per-object
+  transform in the canvas API used here).
+- The Custom widget's constructor expression is emitted verbatim — it is
+  trusted code, like the custom-code block.
+- Generated event handlers are named TODO stubs ready for your code.
+- There is no imported-code round-trip: you export from the designer, you
+  don't import existing Go UI code back into the tree.

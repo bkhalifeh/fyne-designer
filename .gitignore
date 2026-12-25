@@ -1,0 +1,10 @@
+# Built binary
+/fyne-designer
+*.exe
+
+# Test-generation artifacts
+_genout/
+_genout2/
+
+# OS noise
+.DS_Store
