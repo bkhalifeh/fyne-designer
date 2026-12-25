@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
 
 	"github.com/example/fynedesigner/internal/model"
@@ -425,5 +427,145 @@ func TestPanelSplittersResize(t *testing.T) {
 	d.panels.dividerL.DoubleTapped(nil)
 	if d.panels.leftW != panelLeftDefaultW {
 		t.Fatalf("double-tap reset: leftW=%v", d.panels.leftW)
+	}
+}
+
+func approxEq(a, b float32) bool {
+	d := a - b
+	return d > -0.01 && d < 0.01
+}
+
+// clampedWidths must resolve widths for any total: panels keep their
+// stored widths when there is room, shrink (right first, then left) to
+// protect the canvas minimum, and never return negative sizes.
+func TestPanelSplitClampedWidths(t *testing.T) {
+	mk := func(leftW, rightW float32) *panelSplit {
+		s := newPanelSplit(canvas.NewRectangle(nil), canvas.NewRectangle(nil), canvas.NewRectangle(nil))
+		s.leftW, s.rightW = leftW, rightW
+		return s
+	}
+	cases := []struct {
+		name   string
+		total  float32
+		leftW  float32
+		rightW float32
+		wantL  float32
+		wantC  float32
+		wantR  float32
+	}{
+		{"roomy defaults", 1600, panelLeftDefaultW, panelRightDefaultW, 220, 1048, 320},
+		{"custom widths kept", 1600, 300, 400, 300, 888, 400},
+		{"below-min stored widths raised", 1600, 10, 10, panelLeftMinW, 1600 - 12 - panelLeftMinW - panelRightMinW, panelRightMinW},
+		{"right shrinks to protect canvas", 800, panelLeftDefaultW, panelRightDefaultW, 220, panelCenterMinW, 248},
+		{"both panels at minimums", 600, panelLeftDefaultW, panelRightDefaultW, panelLeftMinW, 208, panelRightMinW},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lw, cw, rw := mk(tc.leftW, tc.rightW).clampedWidths(tc.total)
+			if !approxEq(lw, tc.wantL) || !approxEq(cw, tc.wantC) || !approxEq(rw, tc.wantR) {
+				t.Fatalf("clampedWidths(%v) = (%v, %v, %v), want (%v, %v, %v)",
+					tc.total, lw, cw, rw, tc.wantL, tc.wantC, tc.wantR)
+			}
+			if sum := lw + cw + rw + 2*panelDividerThickness; !approxEq(sum, tc.total) {
+				t.Fatalf("widths sum %v + dividers != total %v", sum, tc.total)
+			}
+		})
+	}
+	// Absurdly narrow total: no negative widths, panels scaled proportionally.
+	lw, cw, rw := mk(panelLeftDefaultW, panelRightDefaultW).clampedWidths(300)
+	if lw < 0 || cw < 0 || rw < 0 {
+		t.Fatalf("negative width in (%v, %v, %v)", lw, cw, rw)
+	}
+	if !approxEq(cw, 0) || !approxEq(lw+rw, 300-2*panelDividerThickness) {
+		t.Fatalf("tiny total: lw=%v cw=%v rw=%v", lw, cw, rw)
+	}
+}
+
+// At any window size the three sections and dividers must tile the split
+// exactly: no overlaps, no gaps, right panel flush with the right edge.
+func TestPanelSplitLayoutGeometry(t *testing.T) {
+	sizes := []fyne.Size{
+		fyne.NewSize(1920, 1080),
+		fyne.NewSize(1600, 1000),
+		fyne.NewSize(1280, 800),
+		fyne.NewSize(1024, 768),
+		fyne.NewSize(800, 600),
+	}
+	for _, size := range sizes {
+		a := test.NewApp()
+		win := a.NewWindow("geometry")
+		d := NewDesigner(win)
+		win.Content().Resize(size)
+		p := d.panels
+		if p == nil || p.dividerL == nil || p.dividerR == nil {
+			t.Fatalf("%v: split/dividers not created", size)
+		}
+		if got := p.dividerL.Cursor(); got != desktop.HResizeCursor {
+			t.Fatalf("%v: divider cursor = %v, want HResizeCursor", size, got)
+		}
+		total := p.Size().Width
+		wantL, wantC, wantR := p.clampedWidths(total)
+		check := func(name string, obj fyne.CanvasObject, wantX, wantW float32) {
+			if !approxEq(obj.Position().X, wantX) || !approxEq(obj.Size().Width, wantW) {
+				t.Fatalf("%v: %s at x=%v w=%v, want x=%v w=%v",
+					size, name, obj.Position().X, obj.Size().Width, wantX, wantW)
+			}
+			if !approxEq(obj.Size().Height, p.Size().Height) {
+				t.Fatalf("%v: %s height %v != split height %v", size, name, obj.Size().Height, p.Size().Height)
+			}
+		}
+		th := float32(panelDividerThickness)
+		check("left", p.left, 0, wantL)
+		check("dividerL", p.dividerL, wantL, th)
+		check("center", p.center, wantL+th, wantC)
+		check("dividerR", p.dividerR, wantL+th+wantC, th)
+		check("right", p.right, wantL+th+wantC+th, wantR)
+		if edge := p.right.Position().X + p.right.Size().Width; !approxEq(edge, total) {
+			t.Fatalf("%v: right edge %v != total %v", size, edge, total)
+		}
+	}
+}
+
+// Dragging clamps at the panel minimums, and stored widths survive
+// window resizes (including a trip through a tiny window).
+func TestPanelDividerDragClampsAndPersists(t *testing.T) {
+	a := test.NewApp()
+	win := a.NewWindow("drag")
+	d := NewDesigner(win)
+	win.Content().Resize(fyne.NewSize(1600, 1000))
+	p := d.panels
+
+	// Left divider dragged far left: palette clamps at its minimum.
+	p.dividerL.Dragged(&fyne.DragEvent{Dragged: fyne.NewDelta(-5000, 0)})
+	if !approxEq(p.leftW, panelLeftMinW) {
+		t.Fatalf("left clamp: leftW=%v, want %v", p.leftW, panelLeftMinW)
+	}
+	p.dividerL.DoubleTapped(nil)
+	if !approxEq(p.leftW, panelLeftDefaultW) {
+		t.Fatalf("left reset: leftW=%v, want %v", p.leftW, panelLeftDefaultW)
+	}
+
+	// Widen the inspector, then resize the window: width must persist.
+	p.dividerR.Dragged(&fyne.DragEvent{Dragged: fyne.NewDelta(-80, 0)})
+	if !approxEq(p.rightW, panelRightDefaultW+80) {
+		t.Fatalf("right drag: rightW=%v", p.rightW)
+	}
+	win.Content().Resize(fyne.NewSize(2000, 1200))
+	if !approxEq(p.rightW, panelRightDefaultW+80) || !approxEq(p.right.Size().Width, panelRightDefaultW+80) {
+		t.Fatalf("after grow: stored=%v laid out=%v", p.rightW, p.right.Size().Width)
+	}
+
+	// Trip through a tiny window: layout shrinks, stored width intact,
+	// and growing back restores the inspector to its dragged width.
+	win.Content().Resize(fyne.NewSize(500, 700))
+	if !approxEq(p.rightW, panelRightDefaultW+80) {
+		t.Fatalf("stored width changed by tiny resize: %v", p.rightW)
+	}
+	if edge := p.right.Position().X + p.right.Size().Width; !approxEq(edge, p.Size().Width) {
+		t.Fatalf("tiny window: right edge %v != split width %v", edge, p.Size().Width)
+	}
+	win.Content().Resize(fyne.NewSize(1600, 1000))
+	if !approxEq(p.right.Size().Width, panelRightDefaultW+80) {
+		t.Fatalf("after restore: right width=%v, want %v", p.right.Size().Width, panelRightDefaultW+80)
 	}
 }
