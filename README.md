@@ -59,7 +59,7 @@ Fyne/OpenGL development libraries (the `fyne` docs list them per distro);
 macOS and Windows work out of the box with a C compiler installed.
 
 ```sh
-git clone <this project> && cd fyne-designer
+git clone https://github.com/bkhalifeh/fyne-designer.git && cd fyne-designer
 go mod tidy
 go run .
 ```
