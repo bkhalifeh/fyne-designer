@@ -6,6 +6,8 @@ edit properties in the inspector, then export ready-to-run Go code.
 
 ![toolkit](https://img.shields.io/badge/built%20with-Fyne%20v2.8.5-blue) ![go](https://img.shields.io/badge/Go-1.24+-00ADD8)
 
+**Repository:** [github.com/bkhalifeh/fyne-designer](https://github.com/bkhalifeh/fyne-designer)
+
 ## Features
 
 - **Widget palette** (left) — Containers (VBox, HBox, Grid, Center, Card,
