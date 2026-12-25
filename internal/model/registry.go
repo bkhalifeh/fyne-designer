@@ -8,6 +8,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -52,6 +53,7 @@ var PaletteOrder = []WidgetType{
 	TypeVBox, TypeHBox, TypeGrid, TypeCenter, TypeCard, TypeGroup, TypeTabs, TypeAccordion, TypeForm,
 	TypeLabel, TypeButton, TypeEntry, TypePassword, TypeMultiline, TypeDateEntry, TypeCheck, TypeRadio, TypeSelect,
 	TypeSlider, TypeProgress, TypeIcon, TypeImage, TypeHyperlink, TypeSeparator, TypeSpacer,
+	TypeDialog, TypeMainMenuBar, TypeMenu,
 	TypeList, TypeTable, TypeTree,
 	TypeRectangle, TypeCircle, TypeLine, TypeCanvasText,
 	TypeCustom,
@@ -361,10 +363,50 @@ func ensureRegistry() {
 		Registry[TypeAccordion] = WidgetSpec{Type: TypeAccordion, Label: "Accordion", Category: "Containers", Icon: theme.ListIcon(), IsContainer: true,
 			Properties: []PropertyDef{{Key: "multiOpen", Label: "Multi open", Kind: KindBool}}}
 		Registry[TypeForm] = WidgetSpec{Type: TypeForm, Label: "Form", Category: "Containers", Icon: theme.DocumentCreateIcon(), IsContainer: true, CanDisable: true}
+		Registry[TypeMainMenuBar] = WidgetSpec{Type: TypeMainMenuBar, Label: "Menu Bar", Category: "Widgets", Icon: theme.ListIcon(),
+			Create: func(n *WidgetNode) fyne.CanvasObject {
+				var objs []fyne.CanvasObject
+				for _, m := range ParseMenusProp(n.String("menus", "")) {
+					objs = append(objs, widget.NewButton(m.Label, nil))
+				}
+				if len(objs) == 0 {
+					objs = append(objs, widget.NewLabel("Menu Bar"))
+				}
+				return container.NewHBox(objs...)
+			},
+			Properties: []PropertyDef{{Key: "menus", Label: "Menus (Menu: Items)", Kind: KindOptions}, {Key: "onSelected", Label: "On Selected handler", Kind: KindText}}}
+		Registry[TypeMenu] = WidgetSpec{Type: TypeMenu, Label: "Menu", Category: "Widgets", Icon: theme.ListIcon(),
+			Create: func(n *WidgetNode) fyne.CanvasObject {
+				var items []*fyne.MenuItem
+				for _, label := range ParseMenuItemsProp(n.String("items", "")) {
+					if label == "-" {
+						items = append(items, fyne.NewMenuItemSeparator())
+					} else {
+						items = append(items, fyne.NewMenuItem(label, nil))
+					}
+				}
+				return widget.NewMenu(fyne.NewMenu(n.String("label", "Menu"), items...))
+			},
+			Properties: []PropertyDef{{Key: "label", Label: "Label", Kind: KindText}, {Key: "items", Label: "Items (one per line, - = separator)", Kind: KindOptions}, {Key: "onSelected", Label: "On Selected handler", Kind: KindText}}}
+		Registry[TypeDialog] = WidgetSpec{Type: TypeDialog, Label: "Dialog", Category: "Widgets", Icon: theme.InfoIcon(),
+			Create: func(n *WidgetNode) fyne.CanvasObject {
+				// Visual mock of the dialog as it will appear when shown.
+				buttons := []fyne.CanvasObject{widget.NewButton("OK", nil)}
+				if n.String("kind", "Information") == "Confirm" {
+					buttons = []fyne.CanvasObject{widget.NewButton("Cancel", nil), widget.NewButton("OK", nil)}
+				}
+				content := container.NewVBox(
+					widget.NewLabelWithStyle(n.String("title", "Dialog"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+					widget.NewLabel(n.String("message", "")),
+					container.NewHBox(buttons...),
+				)
+				return widget.NewCard("", "", content)
+			},
+			Properties: []PropertyDef{{Key: "kind", Label: "Kind", Kind: KindSelect, Options: []string{"Information", "Error", "Confirm"}}, {Key: "title", Label: "Title", Kind: KindText}, {Key: "message", Label: "Message", Kind: KindText}, {Key: "onConfirm", Label: "On Confirm handler", Kind: KindText}}}
 		Registry[TypeTable] = WidgetSpec{Type: TypeTable, Label: "Table", Category: "Data", Icon: theme.GridIcon(),
 			Properties: []PropertyDef{{Key: "rows", Label: "Rows", Kind: KindNumber}, {Key: "cols", Label: "Columns", Kind: KindNumber}, {Key: "headers", Label: "Show headers", Kind: KindBool}, {Key: "onSelected", Label: "On Selected handler", Kind: KindText}}}
 		Registry[TypeTree] = WidgetSpec{Type: TypeTree, Label: "Tree", Category: "Data", Icon: theme.FolderOpenIcon(),
-			Properties: []PropertyDef{{Key: "options", Label: "Root items (csv)", Kind: KindOptions}}}
+			Properties: []PropertyDef{{Key: "options", Label: "Root items (csv, when no child widgets)", Kind: KindOptions}}}
 		Registry[TypeRectangle] = WidgetSpec{Type: TypeRectangle, Label: "Rectangle", Category: "Canvas", Icon: theme.GridIcon(),
 			Create: func(n *WidgetNode) fyne.CanvasObject {
 				r := canvas.NewRectangle(colorFromProp(n, "fillColor", "Primary"))
@@ -478,6 +520,12 @@ func DefaultSize(t WidgetType) fyne.Size {
 		return fyne.NewSize(340, 190)
 	case TypeTree:
 		return fyne.NewSize(260, 190)
+	case TypeDialog:
+		return fyne.NewSize(340, 230)
+	case TypeMainMenuBar:
+		return fyne.NewSize(440, 42)
+	case TypeMenu:
+		return fyne.NewSize(240, 44)
 	case TypeRectangle, TypeLine:
 		return fyne.NewSize(150, 95)
 	case TypeCircle:
@@ -485,6 +533,52 @@ func DefaultSize(t WidgetType) fyne.Size {
 	default:
 		return fyne.NewSize(0, 0)
 	}
+}
+
+// MenuDef is one parsed entry of a MainMenuBar "menus" property:
+// "File: New, Open, Save" becomes {Label: "File", Items: [New Open Save]}.
+type MenuDef struct {
+	Label string
+	Items []string
+}
+
+// ParseMenusProp parses the multi-line "Menu: Item, Item" format used by
+// the Menu Bar widget. A line without a colon is a menu with no items.
+func ParseMenusProp(s string) []MenuDef {
+	var out []MenuDef
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		label, itemsPart, hasColon := strings.Cut(line, ":")
+		label = strings.TrimSpace(label)
+		if label == "" {
+			continue
+		}
+		def := MenuDef{Label: label}
+		if hasColon {
+			for _, item := range strings.Split(itemsPart, ",") {
+				if item = strings.TrimSpace(item); item != "" {
+					def.Items = append(def.Items, item)
+				}
+			}
+		}
+		out = append(out, def)
+	}
+	return out
+}
+
+// ParseMenuItemsProp parses the one-item-per-line format of the Menu
+// widget. The item "-" denotes a separator.
+func ParseMenuItemsProp(s string) []string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func colorFromProp(n *WidgetNode, key, def string) color.Color {

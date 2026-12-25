@@ -39,6 +39,7 @@ type Designer struct {
 	canvas          *DesignCanvas
 	canvasScroll    *container.Scroll
 	panels          *panelSplit
+	rightSplit      *vPanelSplit
 	inspectorBox    *fyne.Container
 	inspectorScroll *container.Scroll
 	inspectorSearch *widget.Entry
@@ -133,15 +134,17 @@ func (d *Designer) buildLayout() fyne.CanvasObject {
 
 	outlinePanel := container.NewBorder(boldLabel("Outline"), nil, nil, nil, d.outline)
 	inspectorPanel := container.NewBorder(d.inspectorSearch, nil, nil, nil, d.inspectorScroll)
-	right := container.NewVSplit(inspectorPanel, outlinePanel)
-	right.SetOffset(0.62)
+	d.rightSplit = newVPanelSplit(inspectorPanel, outlinePanel, panelRightSplitDefault)
+	d.rightSplit.onChange = d.persistPanelWidths
 
 	d.canvasScroll = container.NewScroll(d.canvas)
 
 	// Resizable side panels: palette (left) and inspector/outline (right)
 	// are separated from the canvas by draggable dividers. A plain
 	// Border would squeeze both panels to their (tiny) minimum widths.
-	d.panels = newPanelSplit(paletteScroll, d.canvasScroll, right)
+	d.panels = newPanelSplit(paletteScroll, d.canvasScroll, d.rightSplit)
+	d.panels.onChange = d.persistPanelWidths
+	d.loadPanelWidths()
 	return container.NewBorder(toolbar, d.status, nil, nil, d.panels)
 }
 
@@ -347,11 +350,11 @@ func countNodes(nodes []*model.WidgetNode) int {
 
 // --- adding widgets --------------------------------------------------------
 
-func canHaveChildren(n *model.WidgetNode) bool {
-	return canAcceptChildren(n, nil)
+func (d *Designer) canHaveChildren(n *model.WidgetNode) bool {
+	return d.canAcceptChildren(n, nil)
 }
 
-func canAcceptChildren(n *model.WidgetNode, incoming *model.WidgetNode) bool {
+func (d *Designer) canAcceptChildren(n *model.WidgetNode, incoming *model.WidgetNode) bool {
 	if n == nil {
 		return false
 	}
@@ -359,10 +362,19 @@ func canAcceptChildren(n *model.WidgetNode, incoming *model.WidgetNode) bool {
 		return false
 	}
 	switch n.Type {
-	case model.TypeVBox, model.TypeHBox, model.TypeGrid, model.TypeGroup, model.TypeTabs, model.TypeAccordion, model.TypeForm:
+	case model.TypeVBox, model.TypeHBox, model.TypeGrid, model.TypeGroup, model.TypeTabs, model.TypeAccordion, model.TypeForm,
+		model.TypeCard, model.TypeCenter, model.TypeTree:
+		// Card/Center accept multiple children too: extras are auto-wrapped
+		// in a VBox when building the preview and generated code.
 		return true
-	case model.TypeCard, model.TypeCenter:
-		return len(n.Children) == 0 || (incoming != nil && len(n.Children) == 1 && n.Children[0] == incoming)
+	}
+	// Children of a Tree node are tree items; they may nest further.
+	if d != nil {
+		for p := d.parentOf(n); p != nil; p = d.parentOf(p) {
+			if p.Type == model.TypeTree {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -432,6 +444,15 @@ func applyTypeDefaults(n *model.WidgetNode) {
 		n.SetString("color", "Foreground")
 		n.SetFloat("textSize", 16)
 		n.SetString("alignment", "Leading")
+	case model.TypeDialog:
+		n.SetString("kind", "Information")
+		n.SetString("title", "Information")
+		n.SetString("message", "Your message here.")
+	case model.TypeMainMenuBar:
+		n.SetString("menus", "File: New, Open, Save\nEdit: Cut, Copy, Paste\nHelp: About")
+	case model.TypeMenu:
+		n.SetString("label", "Menu")
+		n.SetString("items", "Item A\nItem B\n-\nItem C")
 	case model.TypeCustom:
 		n.SetString("constructor", "")
 	}
@@ -446,7 +467,7 @@ func (d *Designer) addWidget(t model.WidgetType, pos *fyne.Position) {
 	applyTypeDefaults(n)
 
 	var parent *model.WidgetNode
-	if pos == nil && len(d.selectedNodes) <= 1 && d.selected != nil && canAcceptChildren(d.selected, nil) {
+	if pos == nil && len(d.selectedNodes) <= 1 && d.selected != nil && d.canAcceptChildren(d.selected, nil) {
 		parent = d.selected
 	}
 	if pos != nil || parent == nil || isSizedLeaf(t) {
@@ -996,7 +1017,7 @@ func demoNodes() []*model.WidgetNode {
 	card.SetString("subtitle", "Designer preview")
 	inner := mkNode(model.TypeVBox, "")
 	inner.Children = []*model.WidgetNode{
-		mkNode(model.TypeLabel, "Cards contain a single child widget."),
+		mkNode(model.TypeLabel, "Cards hold one child; extra children are auto-wrapped in a box."),
 		mkNode(model.TypeButton, "OK"),
 	}
 	card.Children = []*model.WidgetNode{inner}

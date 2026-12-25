@@ -392,7 +392,7 @@ func (d *Designer) findDropTarget(abs fyne.Position, dragged *model.WidgetNode) 
 	candidates := make([]flatEntry, 0, len(d.flat))
 	for _, fe := range d.flat {
 		n := fe.node
-		if n == dragged || isAncestor(dragged, n) || !canAcceptChildren(n, dragged) {
+		if n == dragged || isAncestor(dragged, n) || !d.canAcceptChildren(n, dragged) {
 			continue
 		}
 		candidates = append(candidates, fe)

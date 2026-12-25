@@ -125,7 +125,7 @@ func (d *Designer) reparentNode(node, target *model.WidgetNode, index int, alrea
 	if node == nil || node == target || isAncestor(node, target) {
 		return false
 	}
-	if target != nil && !canAcceptChildren(target, node) {
+	if target != nil && !d.canAcceptChildren(target, node) {
 		return false
 	}
 	if node.Bool("locked", false) {

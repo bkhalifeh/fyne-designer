@@ -4,17 +4,22 @@ A **drag & drop visual designer for [Fyne](https://fyne.io) (Go)** — think
 *Qt Designer, but for Fyne*. Build your UI by dragging widgets onto a canvas,
 edit properties in the inspector, then export ready-to-run Go code.
 
-![toolkit](https://img.shields.io/badge/built%20with-Fyne%20v2.8.5-blue) ![go](https://img.shields.io/badge/Go-1.24+-00ADD8)
+![toolkit](https://img.shields.io/badge/built%20with-Fyne%20v2.8.5-blue) ![go](https://img.shields.io/badge/Go-1.24+-00ADD8) [![CI](https://github.com/bkhalifeh/fyne-designer/actions/workflows/ci.yml/badge.svg)](https://github.com/bkhalifeh/fyne-designer/actions/workflows/ci.yml)
 
 **Repository:** [github.com/bkhalifeh/fyne-designer](https://github.com/bkhalifeh/fyne-designer)
+
+## Screenshot
+
+![Fyne Designer](assets/screenshot.png)
 
 ## Features
 
 - **Widget palette** (left) — Containers (VBox, HBox, Grid, Center, Card,
   Group, AppTabs, Accordion, Form), Widgets (Label, Button, Entry,
   Password/Multi-line/Date entries, Check, Radio, Select, Slider,
-  ProgressBar, Icon, Image, Hyperlink, Separator, Spacer), Data (List,
-  Table, Tree), Canvas primitives (Rectangle, Circle, Line, CanvasText),
+  ProgressBar, Icon, Image, Hyperlink, Separator, Spacer, Dialog,
+  Menu Bar, Menu), Data (List, Table, Tree), Canvas primitives
+  (Rectangle, Circle, Line, CanvasText),
   and a Custom-code widget. *Click to add, drag onto the canvas, or drag
   onto a container to insert inside it.*
 - **Design canvas** (center) — freely positioned top-level widgets with:
@@ -24,7 +29,9 @@ edit properties in the inspector, then export ready-to-run Go code.
   - rubber-band multi-selection, zoom, fit-to-view, device presets
     (Desktop/Tablet/Phone) and rulers (Canvas Settings),
   - drag any widget onto a container to reparent it; drag a nested widget
-    out to the canvas to unparent it.
+    out to the canvas to unparent it,
+  - **resizable side panels** — drag the dividers beside the palette and
+    inspector (double-click resets); widths are remembered between runs.
 - **Direct nested editing** — click any nested widget to select it
   (double-click a container to enter its first child), with a breadcrumb
   path in the inspector.
@@ -113,6 +120,8 @@ internal/designer/
                                  settings dialog, live preview
   templates.go                   starter templates (login/settings/…)
   palette.go                     clickable/draggable palette items
+  panels.go                      resizable palette/inspector panels
+                                 (draggable dividers, persisted widths)
   inspector.go                   searchable properties panel, typed
                                  editors, multi-selection actions
   hierarchy.go                   outline tree list
@@ -132,9 +141,12 @@ tree order (use Move Up/Down in the inspector to change it).
 
 ## Known limitations
 
-- Card/Center hold a single child (first child wins); Group is composed of
-  a title label + children, as Fyne v2.8 has no Group widget.
-- Tree data is exported two levels deep (root items and their children).
+- Group is composed of a title label + children, as Fyne v2.8 has no
+  Group widget. Card/Center auto-wrap multiple children in a vertical box.
+- Dialogs are exported as package-level `showXxx(w fyne.Window)`
+  functions — call one with your window to display the dialog. Menu bars
+  are exported as `*fyne.MainMenu` variables to attach with
+  `w.SetMainMenu(...)` in `main()`.
 - Zoom scales widget layout, not font rendering (Fyne has no per-object
   transform in the canvas API used here).
 - The Custom widget's constructor expression is emitted verbatim — it is

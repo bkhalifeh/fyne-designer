@@ -210,7 +210,7 @@ func (d *Designer) pasteClipboard() {
 	d.pushHistory("Paste widget")
 
 	var parent *model.WidgetNode
-	if len(clones) == 1 && len(d.selectedNodes) <= 1 && d.selected != nil && canAcceptChildren(d.selected, nil) {
+	if len(clones) == 1 && len(d.selectedNodes) <= 1 && d.selected != nil && d.canAcceptChildren(d.selected, nil) {
 		parent = d.selected
 	}
 	for i, clone := range clones {

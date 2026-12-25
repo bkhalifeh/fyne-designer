@@ -5,6 +5,7 @@
 # Test-generation artifacts
 _genout/
 _genout2/
+_genout3/
 
 # OS noise
 .DS_Store

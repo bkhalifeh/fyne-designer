@@ -23,6 +23,7 @@ const (
 // CodeGen accumulates generated Go source for a designed UI.
 type CodeGen struct {
 	body      strings.Builder
+	top       strings.Builder // package-level declarations (dialog show funcs, main menus)
 	names     map[string]string
 	counter   map[model.WidgetType]int
 	rootIDs   map[string]bool
@@ -40,6 +41,8 @@ type CodeGen struct {
 	usedCol  bool
 	usedURL  bool
 	usedTime bool
+	usedDlg  bool
+	usedErr  bool
 }
 
 // GenerateCode turns the top-level node list into a complete, runnable Fyne
@@ -104,7 +107,7 @@ func generateCode(nodes []*model.WidgetNode, winW, winH float32, title, customCo
 		g.body.WriteString("return content\n")
 	}
 
-	raw := g.header(int(winW), int(winH), title, mode) + g.body.String() + "}\n"
+	raw := g.header(int(winW), int(winH), title, mode) + g.top.String() + "func makeUI() fyne.CanvasObject {\n" + g.body.String() + "}\n"
 	if formatted, err := format.Source([]byte(raw)); err == nil {
 		return string(formatted)
 	}
@@ -127,6 +130,12 @@ func (g *CodeGen) header(w, h int, title string, mode ExportMode) string {
 	}
 	if g.usedTime {
 		imps = append(imps, `	"time"`)
+	}
+	if g.usedDlg {
+		imps = append(imps, `	"fyne.io/fyne/v2/dialog"`)
+	}
+	if g.usedErr {
+		imps = append(imps, `	"errors"`)
 	}
 	if g.usedW {
 		imps = append(imps, `	"fyne.io/fyne/v2/widget"`)
@@ -152,7 +161,7 @@ import (
 
 `, strings.Join(imps, "\n"))
 	if mode == ExportUIFile {
-		return head + "func makeUI() fyne.CanvasObject {\n"
+		return head
 	}
 	return head + fmt.Sprintf(`func main() {
 	a := app.NewWithID("com.example.fyneapp")
@@ -162,7 +171,6 @@ import (
 	w.ShowAndRun()
 }
 
-func makeUI() fyne.CanvasObject {
 `, q(title), w, h)
 }
 
@@ -426,7 +434,11 @@ func (g *CodeGen) emit(n *model.WidgetNode) string {
 	case model.TypeCenter:
 		g.usedC = true
 		g.usedL = true
-		if len(childVars) > 0 {
+		if len(childVars) > 1 {
+			cv := g.uniqueName(name + "Content")
+			g.body.WriteString(fmt.Sprintf("%s := container.NewVBox(%s)\n", cv, strings.Join(childVars, ", ")))
+			g.body.WriteString(fmt.Sprintf("%s := container.New(layout.NewCenterLayout(), %s)\n", name, cv))
+		} else if len(childVars) == 1 {
 			g.body.WriteString(fmt.Sprintf("%s := container.New(layout.NewCenterLayout(), %s)\n", name, childVars[0]))
 		} else {
 			g.body.WriteString(fmt.Sprintf("%s := container.New(layout.NewCenterLayout())\n", name))
@@ -434,8 +446,13 @@ func (g *CodeGen) emit(n *model.WidgetNode) string {
 	case model.TypeCard:
 		g.usedW = true
 		content := "nil"
-		if len(childVars) > 0 {
+		if len(childVars) == 1 {
 			content = childVars[0]
+		} else if len(childVars) > 1 {
+			g.usedC = true
+			cv := g.uniqueName(name + "Content")
+			g.body.WriteString(fmt.Sprintf("%s := container.NewVBox(%s)\n", cv, strings.Join(childVars, ", ")))
+			content = cv
 		}
 		g.body.WriteString(fmt.Sprintf("%s := widget.NewCard(%s, %s, %s)\n", name, q(n.Text), q(n.String("subtitle", "")), content))
 	case model.TypeGroup:
@@ -523,6 +540,73 @@ func (g *CodeGen) emit(n *model.WidgetNode) string {
 	case model.TypeTree:
 		g.usedW = true
 		g.body.WriteString(fmt.Sprintf("%s := widget.NewTreeWithStrings(%s)\n", name, treeDataLiteral(treeData(n))))
+	case model.TypeDialog:
+		g.usedW = true
+		g.usedDlg = true
+		kind := n.String("kind", "Information")
+		title := n.String("title", "Dialog")
+		msg := n.String("message", "")
+		// Placeholder keeps the node usable anywhere a CanvasObject is
+		// expected; the real dialog is created by the show function.
+		g.body.WriteString(fmt.Sprintf("%s := widget.NewLabel(%s)\n", name, q("Dialog: "+kind)))
+		showVar := g.uniqueName("show" + upperFirst(name))
+		// Package-level so the function is reachable from main() and an
+		// unused dialog definition does not break compilation.
+		g.top.WriteString(fmt.Sprintf("var %s func(fyne.Window)\n\n", showVar))
+		g.body.WriteString("// Call " + showVar + "(w) with your window to display this dialog.\n")
+		g.body.WriteString(fmt.Sprintf("%s = func(w fyne.Window) {\n", showVar))
+		switch kind {
+		case "Error":
+			g.usedErr = true
+			g.body.WriteString(fmt.Sprintf("\tdialog.NewError(errors.New(%s), w).Show()\n", q(msg)))
+		case "Confirm":
+			h := g.handler(n, name, "onConfirm", "func(bool)", "Confirmed")
+			g.body.WriteString(fmt.Sprintf("\tdialog.NewConfirm(%s, %s, %s, w).Show()\n", q(title), q(msg), h))
+		default:
+			g.body.WriteString(fmt.Sprintf("\tdialog.NewInformation(%s, %s, w).Show()\n", q(title), q(msg)))
+		}
+		g.body.WriteString("}\n")
+	case model.TypeMainMenuBar:
+		g.usedW = true
+		h := g.handler(n, name, "onSelected", "func(string)", "Selected")
+		var menuParts []string
+		for _, m := range model.ParseMenusProp(n.String("menus", "")) {
+			var itemParts []string
+			for _, it := range m.Items {
+				if it == "-" {
+					itemParts = append(itemParts, "fyne.NewMenuItemSeparator()")
+				} else {
+					itemParts = append(itemParts, fmt.Sprintf("fyne.NewMenuItem(%s, func() { %s(%s) })", q(it), h, q(it)))
+				}
+			}
+			part := "fyne.NewMenu(" + q(m.Label)
+			if len(itemParts) > 0 {
+				part += ", " + strings.Join(itemParts, ", ")
+			}
+			menuParts = append(menuParts, part+")")
+		}
+		menuVar := g.uniqueName(name + "MainMenu")
+		g.top.WriteString(fmt.Sprintf("var %s *fyne.MainMenu\n\n", menuVar))
+		g.body.WriteString(fmt.Sprintf("%s := widget.NewLabel(%s)\n", name, q("MenuBar")))
+		g.body.WriteString("// Attach the menu bar to your window in main(): w.SetMainMenu(" + menuVar + ")\n")
+		g.body.WriteString(fmt.Sprintf("%s = fyne.NewMainMenu(%s)\n", menuVar, strings.Join(menuParts, ", ")))
+	case model.TypeMenu:
+		g.usedW = true
+		h := g.handler(n, name, "onSelected", "func(string)", "Selected")
+		var itemParts []string
+		for _, it := range model.ParseMenuItemsProp(n.String("items", "")) {
+			if it == "-" {
+				itemParts = append(itemParts, "fyne.NewMenuItemSeparator()")
+			} else {
+				itemParts = append(itemParts, fmt.Sprintf("fyne.NewMenuItem(%s, func() { %s(%s) })", q(it), h, q(it)))
+			}
+		}
+		inner := "fyne.NewMenu(" + q(n.String("label", "Menu"))
+		if len(itemParts) > 0 {
+			inner += ", " + strings.Join(itemParts, ", ")
+		}
+		inner += ")"
+		g.body.WriteString(fmt.Sprintf("%s := widget.NewMenu(%s)\n", name, inner))
 	default:
 		g.usedW = true
 		g.body.WriteString(fmt.Sprintf("%s := widget.NewLabel(%s)\n", name, q(string(n.Type))))

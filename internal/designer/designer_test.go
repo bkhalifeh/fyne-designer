@@ -8,8 +8,10 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 
 	"github.com/example/fynedesigner/internal/model"
 )
@@ -567,5 +569,237 @@ func TestPanelDividerDragClampsAndPersists(t *testing.T) {
 	win.Content().Resize(fyne.NewSize(1600, 1000))
 	if !approxEq(p.right.Size().Width, panelRightDefaultW+80) {
 		t.Fatalf("after restore: right width=%v, want %v", p.right.Size().Width, panelRightDefaultW+80)
+	}
+}
+
+// Card and Center accept multiple children; extras are auto-wrapped in a
+// VBox in both the canvas preview and the generated code.
+func TestCardCenterMultiChildWrap(t *testing.T) {
+	a := test.NewApp()
+	win := a.NewWindow("card")
+	d := NewDesigner(win)
+
+	mkLabel := func(text string) *model.WidgetNode {
+		n := model.NewNode(model.TypeLabel)
+		n.Text = text
+		return n
+	}
+	card := model.NewNode(model.TypeCard)
+	card.Text = "Multi"
+	card.Children = []*model.WidgetNode{mkLabel("One"), mkLabel("Two"), mkLabel("Three")}
+	center := model.NewNode(model.TypeCenter)
+	center.Children = []*model.WidgetNode{mkLabel("Alpha"), mkLabel("Beta")}
+	d.roots = []*model.WidgetNode{card, center}
+	d.canvas.rebuild()
+
+	if !d.canAcceptChildren(card, mkLabel("Extra")) {
+		t.Fatal("card should accept additional children")
+	}
+	if !d.canAcceptChildren(center, mkLabel("Extra")) {
+		t.Fatal("center should accept additional children")
+	}
+	// Canvas preview builds without dropping any child.
+	if d.objects[card] == nil || d.objects[center] == nil {
+		t.Fatal("card/center preview objects not built")
+	}
+	code := GenerateCode(d.roots, 900, 640)
+	for _, want := range []string{
+		`widget.NewCard("Multi"`,
+		"container.NewVBox(",
+		`"One"`, `"Two"`, `"Three"`, `"Alpha"`, `"Beta"`,
+		"layout.NewCenterLayout()",
+	} {
+		if !strings.Contains(code, want) {
+			t.Fatalf("generated code missing %q\n---\n%s", want, code)
+		}
+	}
+}
+
+// Tree data must nest to arbitrary depth, not just two levels.
+func TestTreeDeepNesting(t *testing.T) {
+	mk := func(text string, kids ...*model.WidgetNode) *model.WidgetNode {
+		n := model.NewNode(model.TypeLabel)
+		n.Text = text
+		n.Children = kids
+		return n
+	}
+	root := model.NewNode(model.TypeTree)
+	root.Children = []*model.WidgetNode{
+		mk("Fruits", mk("Citrus", mk("Lemon", mk("Meyer"))), mk("Berries")),
+		mk("Drinks"),
+	}
+	data := treeData(root)
+	eq := func(got, want []string) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				return false
+			}
+		}
+		return true
+	}
+	if !eq(data[""], []string{"Fruits", "Drinks"}) {
+		t.Fatalf("roots = %v", data[""])
+	}
+	if !eq(data["Fruits"], []string{"Citrus", "Berries"}) {
+		t.Fatalf("Fruits children = %v", data["Fruits"])
+	}
+	if !eq(data["Citrus"], []string{"Lemon"}) {
+		t.Fatalf("Citrus children = %v", data["Citrus"])
+	}
+	if !eq(data["Lemon"], []string{"Meyer"}) {
+		t.Fatalf("Lemon children = %v (deep nesting truncated?)", data["Lemon"])
+	}
+	code := GenerateCode([]*model.WidgetNode{root}, 800, 600)
+	if !strings.Contains(code, `"Lemon": []string{"Meyer"}`) {
+		t.Fatalf("generated tree literal missing deep entry:\n%s", code)
+	}
+	// Tree nodes accept root items, and tree items accept nested items.
+	a := test.NewApp()
+	d := NewDesigner(a.NewWindow("tree"))
+	d.roots = []*model.WidgetNode{root}
+	if !d.canAcceptChildren(root, mk("NewRoot")) {
+		t.Fatal("tree should accept root items")
+	}
+	if !d.canAcceptChildren(root.Children[0].Children[0], mk("Nested")) {
+		t.Fatal("tree items should accept nested items")
+	}
+}
+
+// Dialog, Menu Bar and Menu widgets: defaults, canvas previews and
+// generated code for all dialog kinds.
+func TestDialogAndMenuWidgets(t *testing.T) {
+	a := test.NewApp()
+	d := NewDesigner(a.NewWindow("menus"))
+
+	dialog := model.NewNode(model.TypeDialog)
+	applyTypeDefaults(dialog)
+	if dialog.String("kind", "") != "Information" {
+		t.Fatalf("dialog default kind = %q", dialog.String("kind", ""))
+	}
+	menubar := model.NewNode(model.TypeMainMenuBar)
+	applyTypeDefaults(menubar)
+	menu := model.NewNode(model.TypeMenu)
+	applyTypeDefaults(menu)
+
+	d.roots = []*model.WidgetNode{dialog, menubar, menu}
+	d.canvas.rebuild()
+	for _, n := range d.roots {
+		if d.objects[n] == nil {
+			t.Fatalf("no preview object built for %s", n.Type)
+		}
+	}
+	code := GenerateCode(d.roots, 1000, 700)
+	for _, want := range []string{
+		"dialog.NewInformation(",
+		"var showDialog1 func(fyne.Window)",
+		"showDialog1 = func(w fyne.Window)",
+		"fyne.NewMainMenu(",
+		`fyne.NewMenu("File"`,
+		"fyne.NewMenuItemSeparator()",
+		"w.SetMainMenu(",
+		"widget.NewMenu(fyne.NewMenu(",
+	} {
+		if !strings.Contains(code, want) {
+			t.Fatalf("generated code missing %q\n---\n%s", want, code)
+		}
+	}
+
+	// Confirm dialogs wire a named bool handler; Error dialogs use errors.New.
+	dialog.SetString("kind", "Confirm")
+	code = GenerateCode([]*model.WidgetNode{dialog}, 800, 600)
+	if !strings.Contains(code, "dialog.NewConfirm(") || !strings.Contains(code, "func(bool)") {
+		t.Fatalf("confirm dialog code wrong:\n%s", code)
+	}
+	dialog.SetString("kind", "Error")
+	code = GenerateCode([]*model.WidgetNode{dialog}, 800, 600)
+	if !strings.Contains(code, "dialog.NewError(errors.New(") {
+		t.Fatalf("error dialog code wrong:\n%s", code)
+	}
+}
+
+// Layouts skip hidden children: a hidden middle widget must not leave a
+// gap in a VBox (verifies the designer's hidden-state behavior).
+func TestHiddenChildOccupiesNoSpace(t *testing.T) {
+	l1 := widget.NewLabel("one")
+	l2 := widget.NewLabel("two")
+	l3 := widget.NewLabel("three")
+	l2.Hide()
+	box := container.NewVBox(l1, l2, l3)
+	box.Resize(fyne.NewSize(200, 300))
+	box.Refresh()
+
+	// Reference box without the middle label at all: the third label must
+	// land at exactly the same Y (inter-item padding aside, which both
+	// boxes share).
+	r1 := widget.NewLabel("one")
+	r3 := widget.NewLabel("three")
+	ref := container.NewVBox(r1, r3)
+	ref.Resize(fyne.NewSize(200, 300))
+	ref.Refresh()
+
+	if !approxEq(float32(l3.Position().Y), float32(r3.Position().Y)) {
+		t.Fatalf("with hidden middle: third label y=%v, without middle: y=%v (hidden widget occupied space)",
+			l3.Position().Y, r3.Position().Y)
+	}
+}
+
+// Panel widths and the inspector/outline split persist across designers
+// (simulating an app restart) via app preferences. Declared last: it
+// writes preference values other tests should not inherit.
+func TestPanelWidthsPersistAcrossDesigners(t *testing.T) {
+	a := test.NewApp()
+	d1 := NewDesigner(a.NewWindow("persist1"))
+	d1.panels.leftW = 260
+	d1.panels.rightW = 380
+	d1.rightSplit.offset = 0.4
+	d1.persistPanelWidths()
+
+	d2 := NewDesigner(a.NewWindow("persist2"))
+	if !approxEq(d2.panels.leftW, 260) || !approxEq(d2.panels.rightW, 380) {
+		t.Fatalf("restored widths = (%v, %v), want (260, 380)", d2.panels.leftW, d2.panels.rightW)
+	}
+	if d2.rightSplit.offset != 0.4 {
+		t.Fatalf("restored split offset = %v, want 0.4", d2.rightSplit.offset)
+	}
+}
+
+// The vertical inspector/outline divider drags, resets, and persists.
+func TestRightSplitDivider(t *testing.T) {
+	a := test.NewApp()
+	win := a.NewWindow("rsplit")
+	d := NewDesigner(win)
+	win.Content().Resize(fyne.NewSize(1600, 1000))
+	rs := d.rightSplit
+	if rs == nil || rs.divider == nil {
+		t.Fatal("right split/divider not created")
+	}
+	if got := rs.divider.Cursor(); got != desktop.VResizeCursor {
+		t.Fatalf("vdivider cursor = %v, want VResizeCursor", got)
+	}
+	// Sections tile the split height exactly.
+	avail := rs.Size().Height - panelDividerThickness
+	if topH := rs.top.Size().Height; !approxEq(topH, float32(rs.offset*float64(avail))) {
+		t.Fatalf("top height %v inconsistent with offset %v (avail %v)", topH, rs.offset, avail)
+	}
+	if edge := rs.bottom.Position().Y + rs.bottom.Size().Height; !approxEq(edge, rs.Size().Height) {
+		t.Fatalf("bottom edge %v != split height %v", edge, rs.Size().Height)
+	}
+	// Drag down 60px: offset grows by 60/avail; DragEnd persists it.
+	before := rs.offset
+	rs.divider.Dragged(&fyne.DragEvent{Dragged: fyne.NewDelta(0, 60)})
+	rs.divider.DragEnd()
+	if rs.offset <= before {
+		t.Fatalf("offset did not grow on drag: %v -> %v", before, rs.offset)
+	}
+	if got := appPrefs().FloatWithFallback(prefRightSplitOff, 0); !approxEq(float32(got), float32(rs.offset)) {
+		t.Fatalf("persisted offset %v != current %v", got, rs.offset)
+	}
+	// Double-click resets to the default ratio.
+	rs.divider.DoubleTapped(nil)
+	if rs.offset != panelRightSplitDefault {
+		t.Fatalf("offset after reset = %v, want %v", rs.offset, panelRightSplitDefault)
 	}
 }

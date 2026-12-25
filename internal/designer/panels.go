@@ -38,6 +38,10 @@ type panelSplit struct {
 	leftW  float32
 	rightW float32
 
+	// onChange, if set, runs when a divider drag ends or is reset
+	// (used by the designer to persist panel widths).
+	onChange func()
+
 	dividerL *panelDivider
 	dividerR *panelDivider
 }
@@ -207,7 +211,11 @@ func (d *panelDivider) Dragged(e *fyne.DragEvent) {
 	s.Refresh()
 }
 
-func (d *panelDivider) DragEnd() {}
+func (d *panelDivider) DragEnd() {
+	if d.split.onChange != nil {
+		d.split.onChange()
+	}
+}
 
 // DoubleTapped resets panel widths to their defaults.
 func (d *panelDivider) DoubleTapped(_ *fyne.PointEvent) {
@@ -217,6 +225,9 @@ func (d *panelDivider) DoubleTapped(_ *fyne.PointEvent) {
 		d.split.rightW = panelRightDefaultW
 	}
 	d.split.Refresh()
+	if d.split.onChange != nil {
+		d.split.onChange()
+	}
 }
 
 type panelDividerRenderer struct {
@@ -244,3 +255,237 @@ func (r *panelDividerRenderer) Refresh() {
 }
 
 func (r *panelDividerRenderer) Destroy() {}
+
+// --- persisted panel widths -------------------------------------------------
+
+const (
+	prefPanelLeftW    = "designer.panelLeftW"
+	prefPanelRightW   = "designer.panelRightW"
+	prefRightSplitOff = "designer.rightSplitOffset"
+)
+
+// persistPanelWidths saves the current panel widths (and the
+// inspector/outline split ratio) in app preferences. Called when a
+// divider drag ends or a divider is double-click reset.
+func (d *Designer) persistPanelWidths() {
+	prefs := appPrefs()
+	if prefs == nil {
+		return
+	}
+	if d.panels != nil {
+		prefs.SetFloat(prefPanelLeftW, float64(d.panels.leftW))
+		prefs.SetFloat(prefPanelRightW, float64(d.panels.rightW))
+	}
+	if d.rightSplit != nil {
+		prefs.SetFloat(prefRightSplitOff, d.rightSplit.offset)
+	}
+}
+
+// loadPanelWidths restores widths saved by persistPanelWidths (if any).
+func (d *Designer) loadPanelWidths() {
+	prefs := appPrefs()
+	if prefs == nil {
+		return
+	}
+	if d.panels != nil {
+		if v := prefs.FloatWithFallback(prefPanelLeftW, 0); v > 0 {
+			d.panels.leftW = float32(v)
+		}
+		if v := prefs.FloatWithFallback(prefPanelRightW, 0); v > 0 {
+			d.panels.rightW = float32(v)
+		}
+	}
+	if d.rightSplit != nil {
+		if v := prefs.FloatWithFallback(prefRightSplitOff, 0); v > 0 && v < 1 {
+			d.rightSplit.offset = v
+		}
+	}
+}
+
+// --- vertical split (inspector over outline) --------------------------------
+
+const (
+	panelRightSplitDefault = 0.62
+	panelRightSplitMin     = 100 // px kept for each of inspector/outline
+)
+
+// vPanelSplit is a two-section vertical split with a draggable divider,
+// used for the inspector (top) and outline (bottom) stack so its ratio
+// can be persisted like the horizontal panel widths.
+type vPanelSplit struct {
+	widget.BaseWidget
+
+	top    fyne.CanvasObject
+	bottom fyne.CanvasObject
+	offset float64 // fraction of available height given to the top section
+
+	divider  *panelVDivider
+	onChange func()
+}
+
+var _ fyne.CanvasObject = (*vPanelSplit)(nil)
+
+func newVPanelSplit(top, bottom fyne.CanvasObject, offset float64) *vPanelSplit {
+	s := &vPanelSplit{top: top, bottom: bottom, offset: offset}
+	s.ExtendBaseWidget(s)
+	return s
+}
+
+func (s *vPanelSplit) CreateRenderer() fyne.WidgetRenderer {
+	s.divider = newPanelVDivider(s)
+	return &vPanelSplitRenderer{
+		s:       s,
+		objects: []fyne.CanvasObject{s.top, s.divider, s.bottom},
+	}
+}
+
+func (s *vPanelSplit) clampedOffset(totalH float32) float64 {
+	avail := float64(totalH - panelDividerThickness)
+	if avail <= 0 {
+		return 0
+	}
+	off := s.offset
+	if avail > 2*panelRightSplitMin {
+		if lo := panelRightSplitMin / avail; off < lo {
+			off = lo
+		}
+		if hi := 1 - panelRightSplitMin/avail; off > hi {
+			off = hi
+		}
+	} else if off < 0 {
+		off = 0
+	} else if off > 1 {
+		off = 1
+	}
+	return off
+}
+
+type vPanelSplitRenderer struct {
+	s       *vPanelSplit
+	objects []fyne.CanvasObject
+}
+
+func (r *vPanelSplitRenderer) Layout(size fyne.Size) {
+	s := r.s
+	avail := size.Height - panelDividerThickness
+	if avail < 0 {
+		avail = 0
+	}
+	topH := float32(s.clampedOffset(size.Height) * float64(avail))
+	s.top.Resize(fyne.NewSize(size.Width, topH))
+	s.top.Move(fyne.NewPos(0, 0))
+	if s.divider != nil {
+		s.divider.Resize(fyne.NewSize(size.Width, panelDividerThickness))
+		s.divider.Move(fyne.NewPos(0, topH))
+	}
+	s.bottom.Resize(fyne.NewSize(size.Width, avail-topH))
+	s.bottom.Move(fyne.NewPos(0, topH+panelDividerThickness))
+}
+
+func (r *vPanelSplitRenderer) MinSize() fyne.Size {
+	return fyne.NewSize(160, 2*panelRightSplitMin+panelDividerThickness)
+}
+
+func (r *vPanelSplitRenderer) Objects() []fyne.CanvasObject { return r.objects }
+
+func (r *vPanelSplitRenderer) Refresh() {
+	for _, o := range r.objects {
+		o.Refresh()
+	}
+	r.Layout(r.s.Size())
+}
+
+func (r *vPanelSplitRenderer) Destroy() {}
+
+// panelVDivider is the horizontal drag bar of a vPanelSplit.
+type panelVDivider struct {
+	widget.BaseWidget
+
+	split *vPanelSplit
+	bg    *canvas.Rectangle
+	hover bool
+}
+
+var _ fyne.Draggable = (*panelVDivider)(nil)
+var _ fyne.DoubleTappable = (*panelVDivider)(nil)
+var _ desktop.Cursorable = (*panelVDivider)(nil)
+var _ desktop.Hoverable = (*panelVDivider)(nil)
+
+func newPanelVDivider(s *vPanelSplit) *panelVDivider {
+	d := &panelVDivider{split: s}
+	d.ExtendBaseWidget(d)
+	return d
+}
+
+func (d *panelVDivider) CreateRenderer() fyne.WidgetRenderer {
+	d.bg = canvas.NewRectangle(theme.Color(theme.ColorNameSeparator))
+	return &panelVDividerRenderer{d: d, objects: []fyne.CanvasObject{d.bg}}
+}
+
+func (d *panelVDivider) Cursor() desktop.Cursor { return desktop.VResizeCursor }
+
+func (d *panelVDivider) MouseIn(_ *desktop.MouseEvent) {
+	d.hover = true
+	d.Refresh()
+}
+
+func (d *panelVDivider) MouseMoved(_ *desktop.MouseEvent) {
+	d.hover = true
+	d.Refresh()
+}
+
+func (d *panelVDivider) MouseOut() {
+	d.hover = false
+	d.Refresh()
+}
+
+func (d *panelVDivider) Dragged(e *fyne.DragEvent) {
+	s := d.split
+	avail := float64(s.Size().Height - panelDividerThickness)
+	if avail <= 0 {
+		return
+	}
+	s.offset += float64(e.Dragged.DY) / avail
+	s.offset = s.clampedOffset(s.Size().Height)
+	s.Refresh()
+}
+
+func (d *panelVDivider) DragEnd() {
+	if d.split.onChange != nil {
+		d.split.onChange()
+	}
+}
+
+func (d *panelVDivider) DoubleTapped(_ *fyne.PointEvent) {
+	d.split.offset = panelRightSplitDefault
+	d.split.Refresh()
+	if d.split.onChange != nil {
+		d.split.onChange()
+	}
+}
+
+type panelVDividerRenderer struct {
+	d       *panelVDivider
+	objects []fyne.CanvasObject
+}
+
+func (r *panelVDividerRenderer) Layout(size fyne.Size) {
+	r.d.bg.Resize(size)
+}
+
+func (r *panelVDividerRenderer) MinSize() fyne.Size {
+	return fyne.NewSize(1, panelDividerThickness)
+}
+
+func (r *panelVDividerRenderer) Objects() []fyne.CanvasObject { return r.objects }
+
+func (r *panelVDividerRenderer) Refresh() {
+	if r.d.hover {
+		r.d.bg.FillColor = theme.Color(theme.ColorNameHover)
+	} else {
+		r.d.bg.FillColor = theme.Color(theme.ColorNameSeparator)
+	}
+	r.d.bg.Refresh()
+}
+
+func (r *panelVDividerRenderer) Destroy() {}

@@ -588,15 +588,20 @@ func buildObjectFor(d *Designer, n *model.WidgetNode, isRoot bool) fyne.CanvasOb
 		}
 		obj = container.New(layout.NewGridLayout(cols), children()...)
 	case model.TypeCenter:
-		if len(n.Children) > 0 {
+		if len(n.Children) == 1 {
 			obj = container.New(layout.NewCenterLayout(), child(n.Children[0]))
+		} else if len(n.Children) > 1 {
+			// Multiple children are auto-wrapped in a VBox (grouped picker style).
+			obj = container.New(layout.NewCenterLayout(), container.NewVBox(children()...))
 		} else {
 			obj = container.New(layout.NewCenterLayout())
 		}
 	case model.TypeCard:
 		var content fyne.CanvasObject
-		if len(n.Children) > 0 {
+		if len(n.Children) == 1 {
 			content = child(n.Children[0])
+		} else if len(n.Children) > 1 {
+			content = container.NewVBox(children()...)
 		}
 		obj = widget.NewCard(n.Text, n.String("subtitle", ""), content)
 	case model.TypeGroup:
@@ -746,18 +751,19 @@ func treeKey(n *model.WidgetNode) string {
 // root "" maps to top-level keys, branch keys map to their children (1 level).
 func treeData(n *model.WidgetNode) map[string][]string {
 	data := map[string][]string{}
-	var roots []string
-	for _, ch := range n.Children {
-		k := treeKey(ch)
-		roots = append(roots, k)
-		if len(ch.Children) > 0 {
-			var kids []string
-			for _, g := range ch.Children {
-				kids = append(kids, treeKey(g))
+	var build func(children []*model.WidgetNode) []string
+	build = func(children []*model.WidgetNode) []string {
+		var keys []string
+		for _, ch := range children {
+			k := treeKey(ch)
+			keys = append(keys, k)
+			if len(ch.Children) > 0 {
+				data[k] = build(ch.Children)
 			}
-			data[k] = kids
 		}
+		return keys
 	}
+	roots := build(n.Children)
 	if len(roots) == 0 {
 		roots = splitCSV(n.String("options", "Fruits,Vegetables,Drinks"))
 	}

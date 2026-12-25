@@ -79,7 +79,7 @@ func makeUI() fyne.CanvasObject {
 	// grid1 (Grid)
 	grid1 := container.New(layout.NewGridLayout(2), label3, entry2, label4, entry3, label5, check2)
 	// label6 (Label)
-	label6 := widget.NewLabelWithStyle("Cards contain a single child widget.", fyne.TextAlignLeading, fyne.TextStyle{})
+	label6 := widget.NewLabelWithStyle("Cards hold one child; extra children are auto-wrapped in a box.", fyne.TextAlignLeading, fyne.TextStyle{})
 	label6.Wrapping = fyne.TextWrapOff
 	label6.Truncation = fyne.TextTruncateEllipsis
 	// button2 (Button)
