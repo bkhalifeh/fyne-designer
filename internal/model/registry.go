@@ -362,7 +362,8 @@ func ensureRegistry() {
 			Properties: []PropertyDef{{Key: "location", Label: "Location", Kind: KindSelect, Options: []string{"Top", "Bottom", "Leading", "Trailing"}}, {Key: "onSelected", Label: "On Selected handler", Kind: KindText}}}
 		Registry[TypeAccordion] = WidgetSpec{Type: TypeAccordion, Label: "Accordion", Category: "Containers", Icon: theme.ListIcon(), IsContainer: true,
 			Properties: []PropertyDef{{Key: "multiOpen", Label: "Multi open", Kind: KindBool}}}
-		Registry[TypeForm] = WidgetSpec{Type: TypeForm, Label: "Form", Category: "Containers", Icon: theme.DocumentCreateIcon(), IsContainer: true, CanDisable: true}
+		Registry[TypeForm] = WidgetSpec{Type: TypeForm, Label: "Form", Category: "Containers", Icon: theme.DocumentCreateIcon(), IsContainer: true, CanDisable: true,
+			Properties: []PropertyDef{{Key: "onSubmit", Label: "On Submit handler", Kind: KindText}, {Key: "onCancel", Label: "On Cancel handler", Kind: KindText}}}
 		Registry[TypeMainMenuBar] = WidgetSpec{Type: TypeMainMenuBar, Label: "Menu Bar", Category: "Widgets", Icon: theme.ListIcon(),
 			Create: func(n *WidgetNode) fyne.CanvasObject {
 				var objs []fyne.CanvasObject
@@ -406,7 +407,7 @@ func ensureRegistry() {
 		Registry[TypeTable] = WidgetSpec{Type: TypeTable, Label: "Table", Category: "Data", Icon: theme.GridIcon(),
 			Properties: []PropertyDef{{Key: "rows", Label: "Rows", Kind: KindNumber}, {Key: "cols", Label: "Columns", Kind: KindNumber}, {Key: "headers", Label: "Show headers", Kind: KindBool}, {Key: "onSelected", Label: "On Selected handler", Kind: KindText}}}
 		Registry[TypeTree] = WidgetSpec{Type: TypeTree, Label: "Tree", Category: "Data", Icon: theme.FolderOpenIcon(),
-			Properties: []PropertyDef{{Key: "options", Label: "Root items (csv, when no child widgets)", Kind: KindOptions}}}
+			Properties: []PropertyDef{{Key: "options", Label: "Root items (csv, when no child widgets)", Kind: KindOptions}, {Key: "onSelected", Label: "On Selected handler", Kind: KindText}}}
 		Registry[TypeRectangle] = WidgetSpec{Type: TypeRectangle, Label: "Rectangle", Category: "Canvas", Icon: theme.GridIcon(),
 			Create: func(n *WidgetNode) fyne.CanvasObject {
 				r := canvas.NewRectangle(colorFromProp(n, "fillColor", "Primary"))

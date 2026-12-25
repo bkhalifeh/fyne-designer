@@ -34,6 +34,11 @@ var eventActions = []string{
 	"SetText",
 	"SetProgress",
 	"OpenURL",
+	"FocusWidget",
+	"CopyToClipboard",
+	"RefreshWidget",
+	"ShowScreen",
+	"QuitApp",
 }
 
 // eventConfig is the parsed action configuration for one event of a node.
@@ -41,6 +46,10 @@ type eventConfig struct {
 	Action   string
 	TargetID string
 	Text     string
+	// Code is an optional multi-line Go snippet used as the handler body
+	// instead of the preset action (exported code only; the Live Preview
+	// still runs the preset action, if any).
+	Code string
 }
 
 func nodeEventConfig(n *model.WidgetNode, key string) eventConfig {
@@ -55,6 +64,7 @@ func nodeEventConfig(n *model.WidgetNode, key string) eventConfig {
 		Action:   action,
 		TargetID: n.String(key+".target", ""),
 		Text:     n.String(key+".text", ""),
+		Code:     n.String(key+".code", ""),
 	}
 }
 
@@ -69,8 +79,10 @@ func eventKeysForType(t model.WidgetType) []string {
 		return []string{"onChanged"}
 	case model.TypeSlider:
 		return []string{"onChanged", "onChangeEnded"}
-	case model.TypeList, model.TypeTable, model.TypeTabs:
+	case model.TypeList, model.TypeTable, model.TypeTabs, model.TypeTree:
 		return []string{"onSelected"}
+	case model.TypeForm:
+		return []string{"onSubmit", "onCancel"}
 	case model.TypeDialog:
 		return []string{"onConfirm"}
 	}
@@ -134,7 +146,7 @@ func (d *Designer) wirePreviewEvents(objects map[*model.WidgetNode]fyne.CanvasOb
 		case "Confirm":
 			node := n
 			dlg := dialog.NewConfirm(title, msg, func(b bool) {
-				d.runPreviewAction(node, "onConfirm", byID, shows, b)
+				d.runPreviewAction(node, "onConfirm", byID, shows, win, b)
 			}, win)
 			shows[n.ID] = dlg.Show
 		default:
@@ -152,13 +164,13 @@ func (d *Designer) wirePreviewEvents(objects map[*model.WidgetNode]fyne.CanvasOb
 			if cfg.Action == "" || cfg.Action == "None" {
 				continue
 			}
-			d.attachPreviewHandler(n, unwrapPreviewObj(obj), key, byID, shows)
+			d.attachPreviewHandler(n, unwrapPreviewObj(obj), key, byID, shows, win)
 		}
 	}
 }
 
-func (d *Designer) attachPreviewHandler(n *model.WidgetNode, obj fyne.CanvasObject, key string, byID map[string]fyne.CanvasObject, shows map[string]func()) {
-	run := func(v any) { d.runPreviewAction(n, key, byID, shows, v) }
+func (d *Designer) attachPreviewHandler(n *model.WidgetNode, obj fyne.CanvasObject, key string, byID map[string]fyne.CanvasObject, shows map[string]func(), win fyne.Window) {
+	run := func(v any) { d.runPreviewAction(n, key, byID, shows, win, v) }
 	switch n.Type {
 	case model.TypeButton:
 		if w, ok := obj.(*widget.Button); ok {
@@ -214,12 +226,24 @@ func (d *Designer) attachPreviewHandler(n *model.WidgetNode, obj fyne.CanvasObje
 		if w, ok := obj.(*widget.Table); ok {
 			w.OnSelected = func(id widget.TableCellID) { run(fmt.Sprintf("%d,%d", id.Row, id.Col)) }
 		}
+	case model.TypeTree:
+		if w, ok := obj.(*widget.Tree); ok {
+			w.OnSelected = func(id widget.TreeNodeID) { run(string(id)) }
+		}
+	case model.TypeForm:
+		if w, ok := obj.(*widget.Form); ok {
+			if key == "onCancel" {
+				w.OnCancel = func() { run(nil) }
+			} else {
+				w.OnSubmit = func() { run(nil) }
+			}
+		}
 	}
 }
 
 // runPreviewAction executes one configured event action against preview
 // objects, mirroring the statements code generation emits.
-func (d *Designer) runPreviewAction(src *model.WidgetNode, key string, byID map[string]fyne.CanvasObject, shows map[string]func(), value any) {
+func (d *Designer) runPreviewAction(src *model.WidgetNode, key string, byID map[string]fyne.CanvasObject, shows map[string]func(), win fyne.Window, value any) {
 	cfg := nodeEventConfig(src, key)
 	target := unwrapPreviewObj(byID[cfg.TargetID])
 
@@ -278,6 +302,27 @@ func (d *Designer) runPreviewAction(src *model.WidgetNode, key string, byID map[
 			if u, err := url.Parse(cfg.Text); err == nil {
 				_ = app.OpenURL(u)
 			}
+		}
+	case "FocusWidget":
+		if foc, ok := target.(fyne.Focusable); ok && win != nil {
+			win.Canvas().Focus(foc)
+		}
+	case "CopyToClipboard":
+		if app := currentAppSafe(); app != nil {
+			app.Clipboard().SetContent(strings.ReplaceAll(cfg.Text, "{value}", valueStr))
+		}
+	case "RefreshWidget":
+		if target != nil {
+			target.Refresh()
+		}
+	case "ShowScreen":
+		if target != nil && win != nil {
+			win.SetContent(target)
+		}
+	case "QuitApp":
+		// Never quit the designer itself from a preview.
+		if win != nil {
+			dialog.ShowInformation("Quit", "In the exported app this quits the application.", win)
 		}
 	}
 }

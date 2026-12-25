@@ -544,22 +544,40 @@ func (d *Designer) optionsEditor(n *model.WidgetNode, pd model.PropertyDef) fyne
 	return container.NewHBox(e, edit)
 }
 
-// eventEditor adds Action / Target / Text controls under an event's
-// handler-name row. The chosen action is executed by the generated code
-// and by the Live Preview (see nodeEventConfig).
+// eventEditor adds Action / Target / Text / Custom-code controls under an
+// event's handler-name row. The chosen action is executed by the generated
+// code and by the Live Preview (see nodeEventConfig). Target choices are
+// filtered by action, and irrelevant fields are hidden.
 func (d *Designer) eventEditor(n *model.WidgetNode, pd model.PropertyDef, handlerRow fyne.CanvasObject) fyne.CanvasObject {
 	cfg := nodeEventConfig(n, pd.Key)
 
 	actionPD := model.PropertyDef{Key: pd.Key + ".action", Label: pd.Label + " action"}
-	actionSel := widget.NewSelect(eventActions, func(s string) { d.applyProp(n, actionPD, s, false) })
+	// building guards against SetSelected firing OnChanged during the
+	// rebuild below (which would loop forever).
+	building := true
+	actionSel := widget.NewSelect(eventActions, func(s string) {
+		if building {
+			return
+		}
+		d.applyProp(n, actionPD, s, false)
+		d.rebuildInspector() // target filter / text row depend on the action
+	})
 	actionSel.SetSelected(cfg.Action)
+	building = false
 	actionRow := labeledRow("Action", actionSel)
 
-	// Target widget picker (stored by node ID).
+	// Target widget picker, filtered to what the action can act on.
 	labels := []string{"(none)"}
 	ids := []string{""}
 	selectedIdx := 0
+	targetFound := cfg.TargetID == ""
 	for _, tn := range flattenNodes(d.roots) {
+		if tn.ID == cfg.TargetID {
+			targetFound = true
+		}
+		if !eventTargetAllowed(cfg.Action, tn, d.roots) {
+			continue
+		}
 		labels = append(labels, eventTargetLabel(tn))
 		ids = append(ids, tn.ID)
 		if tn.ID == cfg.TargetID {
@@ -568,7 +586,11 @@ func (d *Designer) eventEditor(n *model.WidgetNode, pd model.PropertyDef, handle
 	}
 	targetPD := model.PropertyDef{Key: pd.Key + ".target", Label: pd.Label + " target"}
 	var targetSel *widget.Select
+	targetBuilding := true
 	targetSel = widget.NewSelect(labels, func(string) {
+		if targetBuilding {
+			return
+		}
 		if idx := targetSel.SelectedIndex(); idx >= 0 && idx < len(ids) {
 			d.applyProp(n, targetPD, ids[idx], false)
 		}
@@ -576,16 +598,90 @@ func (d *Designer) eventEditor(n *model.WidgetNode, pd model.PropertyDef, handle
 	if selectedIdx > 0 {
 		targetSel.SetSelected(labels[selectedIdx])
 	}
-	targetRow := labeledRow("Target", targetSel)
+	targetBuilding = false
 
-	textPD := model.PropertyDef{Key: pd.Key + ".text", Label: pd.Label + " text"}
-	textEntry := widget.NewEntry()
-	textEntry.SetText(cfg.Text)
-	textEntry.SetPlaceHolder("Text, URL or number ({value} = event value)")
-	textEntry.OnChanged = func(s string) { d.applyProp(n, textPD, s, false) }
-	textRow := labeledRow("Text", textEntry)
+	rows := []fyne.CanvasObject{handlerRow, actionRow, labeledRow("Target", targetSel)}
+	if !targetFound {
+		rows = append(rows, widget.NewLabel("⚠ Target widget was deleted — pick a new one."))
+	}
+	if eventActionUsesText(cfg.Action) {
+		textPD := model.PropertyDef{Key: pd.Key + ".text", Label: pd.Label + " text"}
+		textEntry := widget.NewEntry()
+		textEntry.SetText(cfg.Text)
+		textEntry.SetPlaceHolder(eventTextHint(cfg.Action))
+		textEntry.OnChanged = func(s string) { d.applyProp(n, textPD, s, false) }
+		rows = append(rows, labeledRow("Text", textEntry))
+	}
+	codeBtn := widget.NewButton("Edit custom code…", func() { d.showEventCodeEditor(n, pd) })
+	rows = append(rows, labeledRow("Custom code", codeBtn))
 
-	return container.NewVBox(handlerRow, actionRow, targetRow, textRow)
+	return container.NewVBox(rows...)
+}
+
+// eventTargetAllowed reports whether tn is a meaningful target for the
+// given action (ShowDialog → dialogs only, ShowScreen → top-level screens
+// only, OpenURL/CopyToClipboard/QuitApp take no target, everything else
+// anything except dialogs/menu bars).
+func eventTargetAllowed(action string, tn *model.WidgetNode, roots []*model.WidgetNode) bool {
+	switch action {
+	case "ShowDialog":
+		return tn.Type == model.TypeDialog
+	case "ShowScreen":
+		for _, r := range roots {
+			if r == tn {
+				return true
+			}
+		}
+		return false
+	case "OpenURL", "CopyToClipboard", "QuitApp", "None", "":
+		return false
+	default:
+		return tn.Type != model.TypeDialog && tn.Type != model.TypeMainMenuBar
+	}
+}
+
+// eventActionUsesText reports whether the action reads the Text field.
+func eventActionUsesText(action string) bool {
+	switch action {
+	case "SetText", "SetProgress", "OpenURL", "CopyToClipboard":
+		return true
+	}
+	return false
+}
+
+func eventTextHint(action string) string {
+	switch action {
+	case "SetProgress":
+		return "Number, e.g. 0.75"
+	case "OpenURL":
+		return "URL, e.g. https://fyne.io"
+	case "CopyToClipboard":
+		return "Text to copy ({value} = event value)"
+	default:
+		return "Text ({value} = event value)"
+	}
+}
+
+// showEventCodeEditor edits the optional multi-line Go snippet used as the
+// handler body in exported code (overrides the preset action there).
+func (d *Designer) showEventCodeEditor(n *model.WidgetNode, pd model.PropertyDef) {
+	lines := widget.NewMultiLineEntry()
+	lines.SetText(n.String(pd.Key+".code", ""))
+	lines.SetPlaceHolder("// Go statements for the handler body.\n// Widget variable names from the design can be used directly;\n// \"value\" is the event parameter when the event has one.")
+	var dlg dialog.Dialog
+	save := widget.NewButtonWithIcon("Save Code", nil, func() {
+		codePD := model.PropertyDef{Key: pd.Key + ".code", Label: pd.Label + " code"}
+		d.applyProp(n, codePD, lines.Text, false)
+		if dlg != nil {
+			dlg.Hide()
+		}
+	})
+	content := container.NewBorder(
+		widget.NewLabel("Handler body (custom code overrides the preset action in exported code):"),
+		save, nil, nil, lines)
+	dlg = dialog.NewCustom(pd.Label+" — custom code", "Cancel", content, d.win)
+	dlg.Resize(fyne.NewSize(560, 420))
+	dlg.Show()
 }
 
 func eventTargetLabel(n *model.WidgetNode) string {
@@ -602,10 +698,44 @@ func eventTargetLabel(n *model.WidgetNode) string {
 	return fmt.Sprintf("%s (%s)", display, n.Type)
 }
 
+// previewActionSnippet renders the handler body the generator would emit
+// for the node's current action config, for display in the event info.
+func (d *Designer) previewActionSnippet(n *model.WidgetNode, cfg eventConfig, signature string) string {
+	g := &CodeGen{names: map[string]string{}, dialogShows: map[string]string{}}
+	if cfg.TargetID != "" {
+		for _, tn := range flattenNodes(d.roots) {
+			if tn.ID != cfg.TargetID {
+				continue
+			}
+			v := tn.Name
+			if v == "" || !isIdent(v) {
+				v = "targetWidget"
+			}
+			g.names[cfg.TargetID] = v
+			if tn.Type == model.TypeDialog {
+				g.dialogShows[cfg.TargetID] = "show" + upperFirst(v)
+			}
+		}
+	}
+	paramType := strings.TrimSuffix(strings.TrimPrefix(signature, "func("), ")")
+	decl := signature
+	if paramType != "" {
+		decl = "func(value " + paramType + ")"
+	}
+	return decl + " {\n" + g.actionBody(cfg, paramType) + "}"
+}
+
 func (d *Designer) showEventInfo(n *model.WidgetNode, pd model.PropertyDef) {
 	sig := eventSignature(n, pd.Key)
 	name := defaultHandlerName(n, pd.Key)
-	msg := fmt.Sprintf("Generated handler:\n\n%s := %s\n\nLeave the field blank for an auto-generated TODO handler, or type a valid Go identifier to use your own function variable with this name.\n\nOr pick an Action below the handler name to make the exported code (and the Live Preview) perform it automatically.", name, sig)
+	cfg := nodeEventConfig(n, pd.Key)
+	preview := ""
+	if strings.TrimSpace(cfg.Code) != "" {
+		preview = "\n\nCustom code body:\n" + indentCode(cfg.Code)
+	} else if cfg.Action != "" && cfg.Action != "None" {
+		preview = "\n\nAction: " + cfg.Action + "\nGenerated body:\n" + d.previewActionSnippet(n, cfg, sig)
+	}
+	msg := fmt.Sprintf("Generated handler:\n\n%s := %s%s\n\nLeave the field blank for an auto-generated TODO handler, or type a valid Go identifier to use your own function variable with this name.\n\nOr pick an Action below the handler name to make the exported code (and the Live Preview) perform it automatically.", name, sig, preview)
 	dialog.ShowInformation("Event: "+pd.Label, msg, d.win)
 }
 
@@ -622,6 +752,8 @@ func eventSignature(n *model.WidgetNode, key string) string {
 			return "func(float64)"
 		}
 		return "func(float64)"
+	case model.TypeTree:
+		return "func(widget.TreeNodeID)"
 	case model.TypeList:
 		return "func(widget.ListItemID)"
 	case model.TypeTable:

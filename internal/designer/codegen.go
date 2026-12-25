@@ -23,6 +23,20 @@ const (
 	ExportSplitHandlers
 )
 
+// indentCode indents a user-written handler snippet for embedding as a
+// function body (one tab per line, blank lines kept blank).
+func indentCode(code string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(strings.TrimRight(code, "\n"), "\n") {
+		if strings.TrimSpace(line) == "" {
+			b.WriteString("\n")
+		} else {
+			b.WriteString("\t" + line + "\n")
+		}
+	}
+	return b.String()
+}
+
 // pendingHandler is a handler assignment deferred until all widgets are
 // created, so its body may reference any widget variable.
 type pendingHandler struct {
@@ -53,6 +67,7 @@ type CodeGen struct {
 	usedTime bool
 	usedDlg  bool
 	usedErr  bool
+	usedFmt  bool
 
 	dialogShows   map[string]string // dialog node ID -> package-level show func var
 	pending       []pendingHandler  // handler assignments emitted at end of makeUI
@@ -229,6 +244,9 @@ func (g *CodeGen) header(w, h int, title string, mode ExportMode) string {
 	if g.usedErr {
 		imps = append(imps, `	"errors"`)
 	}
+	if g.usedFmt {
+		imps = append(imps, `	"fmt"`)
+	}
 	if g.usedW {
 		imps = append(imps, `	"fyne.io/fyne/v2/widget"`)
 	}
@@ -315,9 +333,10 @@ func (g *CodeGen) handler(n *model.WidgetNode, widgetVar, key, signature, suffix
 
 	cfg := nodeEventConfig(n, key)
 	hasAction := cfg.Action != "" && cfg.Action != "None"
+	hasCustom := strings.TrimSpace(cfg.Code) != ""
 	paramType := strings.TrimSuffix(strings.TrimPrefix(signature, "func("), ")")
 	declSig := signature
-	if hasAction && paramType != "" {
+	if (hasAction || hasCustom) && paramType != "" {
 		declSig = "func(value " + paramType + ")"
 	}
 
@@ -327,8 +346,11 @@ func (g *CodeGen) handler(n *model.WidgetNode, widgetVar, key, signature, suffix
 	} else {
 		g.body.WriteString(fmt.Sprintf("var %s %s\n", varName, signature))
 	}
-	if hasAction {
-		lit := fmt.Sprintf("%s {\n%s}", declSig, g.actionBody(cfg, paramType != ""))
+	if hasCustom {
+		lit := fmt.Sprintf("%s {\n%s}", declSig, indentCode(cfg.Code))
+		g.pending = append(g.pending, pendingHandler{varName: varName, literal: lit})
+	} else if hasAction {
+		lit := fmt.Sprintf("%s {\n%s}", declSig, g.actionBody(cfg, paramType))
 		g.pending = append(g.pending, pendingHandler{varName: varName, literal: lit})
 	} else if !g.splitHandlers {
 		lit := fmt.Sprintf("%s {\n\t// TODO: implement the %s handler for %s.\n}", signature, key, widgetVar)
@@ -338,7 +360,8 @@ func (g *CodeGen) handler(n *model.WidgetNode, widgetVar, key, signature, suffix
 }
 
 // actionBody renders the statements implementing a configured event action.
-func (g *CodeGen) actionBody(cfg eventConfig, hasValue bool) string {
+func (g *CodeGen) actionBody(cfg eventConfig, paramType string) string {
+	hasValue := paramType != ""
 	targetVar := g.names[cfg.TargetID]
 	todo := func(msg string) string { return "\t// TODO: " + msg + "\n" }
 	switch cfg.Action {
@@ -347,7 +370,7 @@ func (g *CodeGen) actionBody(cfg eventConfig, hasValue bool) string {
 			return "\t" + sv + "()\n"
 		}
 		return todo("pick a Dialog widget as the target for this event.")
-	case "ShowWidget", "HideWidget", "ToggleWidget", "EnableWidget", "DisableWidget", "SetText", "SetProgress":
+	case "ShowWidget", "HideWidget", "ToggleWidget", "EnableWidget", "DisableWidget", "SetText", "SetProgress", "FocusWidget", "RefreshWidget", "ShowScreen":
 		if targetVar == "" {
 			return todo("pick a target widget for this event action.")
 		}
@@ -364,7 +387,7 @@ func (g *CodeGen) actionBody(cfg eventConfig, hasValue bool) string {
 	case "DisableWidget":
 		return "\tif dis, ok := any(" + targetVar + ").(fyne.Disableable); ok {\n\t\tdis.Disable()\n\t}\n"
 	case "SetText":
-		return "\tif t, ok := any(" + targetVar + ").(interface{ SetText(string) }); ok {\n\t\tt.SetText(" + textValueExpr(cfg.Text, hasValue) + ")\n\t}\n"
+		return "\tif t, ok := any(" + targetVar + ").(interface{ SetText(string) }); ok {\n\t\tt.SetText(" + g.textValueExpr(cfg.Text, hasValue, paramType) + ")\n\t}\n"
 	case "SetProgress":
 		v, err := strconv.ParseFloat(strings.TrimSpace(cfg.Text), 64)
 		if err != nil {
@@ -374,6 +397,16 @@ func (g *CodeGen) actionBody(cfg eventConfig, hasValue bool) string {
 	case "OpenURL":
 		g.usedURL = true
 		return "\tif u, err := url.Parse(" + q(cfg.Text) + "); err == nil {\n\t\t_ = fyne.CurrentApp().OpenURL(u)\n\t}\n"
+	case "FocusWidget":
+		return "\tif foc, ok := any(" + targetVar + ").(fyne.Focusable); ok {\n\t\tif ws := fyne.CurrentApp().Driver().AllWindows(); len(ws) > 0 {\n\t\t\tws[0].Canvas().Focus(foc)\n\t\t}\n\t}\n"
+	case "CopyToClipboard":
+		return "\tfyne.CurrentApp().Clipboard().SetContent(" + g.textValueExpr(cfg.Text, hasValue, paramType) + ")\n"
+	case "RefreshWidget":
+		return "\t" + targetVar + ".Refresh()\n"
+	case "ShowScreen":
+		return "\tif ws := fyne.CurrentApp().Driver().AllWindows(); len(ws) > 0 {\n\t\tws[0].SetContent(" + targetVar + ")\n\t}\n"
+	case "QuitApp":
+		return "\tfyne.CurrentApp().Quit()\n"
 	}
 	return todo("implement the " + cfg.Action + " action.")
 }
@@ -381,12 +414,19 @@ func (g *CodeGen) actionBody(cfg eventConfig, hasValue bool) string {
 // textValueExpr renders cfg.Text as a Go string expression, substituting
 // the handler's "value" parameter wherever the literal text "{value}"
 // appears (e.g. Entry onChanged → label SetText("{value}")).
-func textValueExpr(text string, hasValue bool) string {
+func (g *CodeGen) textValueExpr(text string, hasValue bool, paramType string) string {
 	if !strings.Contains(text, "{value}") {
 		return q(text)
 	}
 	if !hasValue {
 		return q(strings.ReplaceAll(text, "{value}", ""))
+	}
+	valueExpr := "value"
+	if paramType != "string" {
+		// Non-string event values (bool, float64, IDs, *time.Time, ...)
+		// need converting before they can join a string.
+		valueExpr = "fmt.Sprint(value)"
+		g.usedFmt = true
 	}
 	parts := strings.Split(text, "{value}")
 	var segs []string
@@ -395,7 +435,7 @@ func textValueExpr(text string, hasValue bool) string {
 			segs = append(segs, q(part))
 		}
 		if i < len(parts)-1 {
-			segs = append(segs, "value")
+			segs = append(segs, valueExpr)
 		}
 	}
 	if len(segs) == 0 {
@@ -699,6 +739,10 @@ func (g *CodeGen) emit(n *model.WidgetNode) string {
 			items = append(items, "widget.NewFormItem("+q("Name")+", widget.NewEntry())")
 		}
 		g.body.WriteString(fmt.Sprintf("%s := widget.NewForm(%s)\n", name, strings.Join(items, ", ")))
+		hSubmit := g.handler(n, name, "onSubmit", "func()", "Submitted")
+		g.body.WriteString(fmt.Sprintf("%s.OnSubmit = %s\n", name, hSubmit))
+		hCancel := g.handler(n, name, "onCancel", "func()", "Cancelled")
+		g.body.WriteString(fmt.Sprintf("%s.OnCancel = %s\n", name, hCancel))
 	case model.TypeList:
 		g.usedW = true
 		opts := splitCSV(n.String("options", "Item A,Item B,Item C"))
@@ -728,6 +772,8 @@ func (g *CodeGen) emit(n *model.WidgetNode) string {
 	case model.TypeTree:
 		g.usedW = true
 		g.body.WriteString(fmt.Sprintf("%s := widget.NewTreeWithStrings(%s)\n", name, treeDataLiteral(treeData(n))))
+		h := g.handler(n, name, "onSelected", "func(widget.TreeNodeID)", "Selected")
+		g.body.WriteString(fmt.Sprintf("%s.OnSelected = %s\n", name, h))
 	case model.TypeDialog:
 		g.usedW = true
 		g.usedDlg = true

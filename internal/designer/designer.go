@@ -446,14 +446,27 @@ func applyTypeDefaults(n *model.WidgetNode) {
 		n.SetFloat("textSize", 16)
 		n.SetString("alignment", "Leading")
 	case model.TypeDialog:
-		n.SetString("kind", "Information")
-		n.SetString("title", "Information")
-		n.SetString("message", "Your message here.")
+		// Set-if-absent: loaded/demo projects may already carry values.
+		if n.String("kind", "") == "" {
+			n.SetString("kind", "Information")
+		}
+		if n.String("title", "") == "" {
+			n.SetString("title", "Information")
+		}
+		if n.String("message", "") == "" {
+			n.SetString("message", "Your message here.")
+		}
 	case model.TypeMainMenuBar:
-		n.SetString("menus", "File: New, Open, Save\nEdit: Cut, Copy, Paste\nHelp: About")
+		if n.String("menus", "") == "" {
+			n.SetString("menus", "File: New, Open, Save\nEdit: Cut, Copy, Paste\nHelp: About")
+		}
 	case model.TypeMenu:
-		n.SetString("label", "Menu")
-		n.SetString("items", "Item A\nItem B\n-\nItem C")
+		if n.String("label", "") == "" {
+			n.SetString("label", "Menu")
+		}
+		if n.String("items", "") == "" {
+			n.SetString("items", "Item A\nItem B\n-\nItem C")
+		}
 	case model.TypeCustom:
 		n.SetString("constructor", "")
 	}
@@ -1055,7 +1068,22 @@ func demoNodes() []*model.WidgetNode {
 
 	tip := put(mkNode(model.TypeLabel, "Tip: click a palette item to add it (or drag it onto the canvas), then edit properties on the right."), 30, 580, 0, 0)
 
-	return []*model.WidgetNode{welcome, form, card, bar, tip}
+	// Showcase event actions: typing your name updates the welcome label,
+	// and Say Hello shows the greeting dialog.
+	helloDialog := put(mkNode(model.TypeDialog, ""), 600, 435, 330, 200)
+	helloDialog.Name = "helloDialog"
+	helloDialog.SetString("kind", "Information")
+	helloDialog.SetString("title", "Hello!")
+	helloDialog.SetString("message", "Thanks for trying Fyne Designer!")
+	nameEntry := welcome.Children[2]
+	nameEntry.SetString("onChanged.action", "SetText")
+	nameEntry.SetString("onChanged.target", welcome.Children[0].ID)
+	nameEntry.SetString("onChanged.text", "Welcome, {value}!")
+	helloButton := welcome.Children[4]
+	helloButton.SetString("onTapped.action", "ShowDialog")
+	helloButton.SetString("onTapped.target", helloDialog.ID)
+
+	return []*model.WidgetNode{welcome, form, card, bar, tip, helloDialog}
 }
 
 func (d *Designer) loadDemo() {

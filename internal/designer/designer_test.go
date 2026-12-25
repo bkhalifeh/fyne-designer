@@ -986,3 +986,220 @@ func TestPreviewEventActions(t *testing.T) {
 	}
 	_ = win
 }
+
+// Newer actions (Focus/Copy/Refresh/ShowScreen/Quit), per-handler custom
+// code, and Tree/Form events in generated code.
+func TestMoreEventActionsCodegen(t *testing.T) {
+	mk := func(tp model.WidgetType, name, text string) *model.WidgetNode {
+		n := model.NewNode(tp)
+		n.Name = name
+		n.Text = text
+		return n
+	}
+	setEvent := func(n *model.WidgetNode, key, action string, target *model.WidgetNode, text string) {
+		n.SetString(key+".action", action)
+		if target != nil {
+			n.SetString(key+".target", target.ID)
+		}
+		n.SetString(key+".text", text)
+	}
+	statusLabel := mk(model.TypeLabel, "statusLabel2", "Idle")
+	nameEntry := mk(model.TypeEntry, "nameEntry2", "")
+	focusButton := mk(model.TypeButton, "focusButton", "Focus")
+	copyButton := mk(model.TypeButton, "copyButton", "Copy")
+	refreshButton := mk(model.TypeButton, "refreshButton", "Refresh")
+	quitButton := mk(model.TypeButton, "quitButton", "Quit")
+	screenButton := mk(model.TypeButton, "screenButton", "Go to screen 2")
+	customButton := mk(model.TypeButton, "customButton", "Custom")
+	secondScreen := mk(model.TypeVBox, "secondScreen", "")
+	secondScreen.Children = []*model.WidgetNode{mk(model.TypeLabel, "", "Screen 2")}
+	fileTree := mk(model.TypeTree, "fileTree", "")
+	fileTree.Children = []*model.WidgetNode{mk(model.TypeLabel, "", "Fruits")}
+	loginForm := mk(model.TypeForm, "loginForm", "")
+	loginForm.Children = []*model.WidgetNode{mk(model.TypeEntry, "", "")}
+	infoDialog := mk(model.TypeDialog, "infoDialog", "")
+	infoDialog.SetString("kind", "Information")
+	infoDialog.SetString("title", "Hi")
+	infoDialog.SetString("message", "There")
+
+	setEvent(focusButton, "onTapped", "FocusWidget", nameEntry, "")
+	setEvent(copyButton, "onTapped", "CopyToClipboard", nil, "copied-{value}")
+	setEvent(refreshButton, "onTapped", "RefreshWidget", statusLabel, "")
+	setEvent(quitButton, "onTapped", "QuitApp", nil, "")
+	setEvent(screenButton, "onTapped", "ShowScreen", secondScreen, "")
+	setEvent(fileTree, "onSelected", "SetText", statusLabel, "Node: {value}")
+	setEvent(loginForm, "onSubmit", "ShowDialog", infoDialog, "")
+	customButton.SetString("onTapped.code", "statusLabel2.SetText(\"Custom!\")")
+	loginForm.SetString("onCancel.code", "statusLabel2.SetText(\"cancelled\")")
+
+	roots := []*model.WidgetNode{statusLabel, nameEntry, focusButton, copyButton, refreshButton,
+		quitButton, screenButton, customButton, fileTree, loginForm, infoDialog, secondScreen}
+	code := GenerateCode(roots, 1100, 760)
+	for _, want := range []string{
+		`any(nameEntry2).(fyne.Focusable)`,
+		"Canvas().Focus(foc)",
+		`Clipboard().SetContent("copied-")`,
+		"statusLabel2.Refresh()",
+		"fyne.CurrentApp().Quit()",
+		"ws[0].SetContent(secondScreen)",
+		"onCustomButtonTapped = func() {",
+		`statusLabel2.SetText("Custom!")`,
+		"onFileTreeSelected = func(value widget.TreeNodeID) {",
+		`fmt.Sprint(value)`,
+		"fileTree.OnSelected = onFileTreeSelected",
+		"loginForm.OnSubmit = onLoginFormSubmitted",
+		"loginForm.OnCancel = onLoginFormCancelled",
+		"showInfoDialog()",
+		`"cancelled"`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Fatalf("generated code missing %q\n---\n%s", want, code)
+		}
+	}
+}
+
+// The new actions also fire in the Live Preview (Quit shows a notice
+// instead of quitting the designer).
+func TestPreviewMoreActions(t *testing.T) {
+	a := test.NewApp()
+	d := NewDesigner(a.NewWindow("preview2"))
+
+	mk := func(tp model.WidgetType, text string) *model.WidgetNode {
+		n := model.NewNode(tp)
+		n.Text = text
+		return n
+	}
+	statusLabel := mk(model.TypeLabel, "idle")
+	entry := mk(model.TypeEntry, "")
+	copyButton := mk(model.TypeButton, "Copy")
+	focusButton := mk(model.TypeButton, "Focus")
+	screenButton := mk(model.TypeButton, "Screen")
+	quitButton := mk(model.TypeButton, "Quit")
+	secondScreen := mk(model.TypeVBox, "")
+	secondScreen.Children = []*model.WidgetNode{mk(model.TypeLabel, "Screen 2")}
+	tree := mk(model.TypeTree, "")
+	tree.Children = []*model.WidgetNode{mk(model.TypeLabel, "Fruits")}
+
+	copyButton.SetString("onTapped.action", "CopyToClipboard")
+	copyButton.SetString("onTapped.text", "hello-clip")
+	focusButton.SetString("onTapped.action", "FocusWidget")
+	focusButton.SetString("onTapped.target", entry.ID)
+	screenButton.SetString("onTapped.action", "ShowScreen")
+	screenButton.SetString("onTapped.target", secondScreen.ID)
+	quitButton.SetString("onTapped.action", "QuitApp")
+	tree.SetString("onSelected.action", "SetText")
+	tree.SetString("onSelected.target", statusLabel.ID)
+	tree.SetString("onSelected.text", "Node: {value}")
+
+	roots := []*model.WidgetNode{statusLabel, entry, copyButton, focusButton, screenButton, quitButton, secondScreen, tree}
+	objects := map[*model.WidgetNode]fyne.CanvasObject{}
+	box := container.NewWithoutLayout()
+	for _, r := range roots {
+		o := buildObjectTracked(r, objects)
+		o.Resize(fyne.NewSize(200, 40))
+		box.Add(o)
+	}
+	pw := a.NewWindow("preview-window")
+	pw.SetContent(box)
+	pw.Show()
+	d.wirePreviewEvents(objects, pw)
+
+	tap := func(n *model.WidgetNode) {
+		b, ok := unwrapPreviewObj(objects[n]).(*widget.Button)
+		if !ok {
+			t.Fatalf("preview object for %s is %T, want *widget.Button", n.Type, objects[n])
+		}
+		if b.OnTapped == nil {
+			t.Fatalf("button %q has no wired OnTapped", n.Text)
+		}
+		b.OnTapped()
+	}
+
+	tap(copyButton)
+	if got := fyne.CurrentApp().Clipboard().Content(); got != "hello-clip" {
+		t.Fatalf("clipboard = %q, want hello-clip", got)
+	}
+
+	tap(focusButton)
+	entryObj := unwrapPreviewObj(objects[entry])
+	foc, isFocusable := entryObj.(fyne.Focusable)
+	if !isFocusable || pw.Canvas().Focused() != foc {
+		t.Fatalf("entry should hold canvas focus after FocusWidget (focused=%T)", pw.Canvas().Focused())
+	}
+
+	tap(screenButton)
+	if pw.Content() != unwrapPreviewObj(objects[secondScreen]) {
+		t.Fatalf("preview window content did not switch to second screen (got %T)", pw.Content())
+	}
+
+	tap(quitButton) // must not quit the designer; shows a notice dialog
+	if pw.Canvas().Overlays().Top() == nil {
+		t.Fatal("QuitApp in preview should show a notice dialog")
+	}
+
+	treeObj, ok := unwrapPreviewObj(objects[tree]).(*widget.Tree)
+	if !ok {
+		t.Fatalf("tree preview object type %T", objects[tree])
+	}
+	if treeObj.OnSelected == nil {
+		t.Fatal("tree OnSelected not wired")
+	}
+	treeObj.OnSelected("Fruits")
+	labelObj := unwrapPreviewObj(objects[statusLabel]).(*widget.Label)
+	if labelObj.Text != "Node: Fruits" {
+		t.Fatalf("status label = %q, want 'Node: Fruits'", labelObj.Text)
+	}
+}
+
+// Inspector target filtering rules per action.
+func TestEventTargetAllowed(t *testing.T) {
+	mk := func(tp model.WidgetType) *model.WidgetNode { return model.NewNode(tp) }
+	dialogNode := mk(model.TypeDialog)
+	labelNode := mk(model.TypeLabel)
+	childNode := mk(model.TypeLabel)
+	rootNode := mk(model.TypeVBox)
+	rootNode.Children = []*model.WidgetNode{childNode}
+	roots := []*model.WidgetNode{rootNode, dialogNode, labelNode}
+
+	if !eventTargetAllowed("ShowDialog", dialogNode, roots) {
+		t.Fatal("ShowDialog should allow dialogs")
+	}
+	if eventTargetAllowed("ShowDialog", labelNode, roots) {
+		t.Fatal("ShowDialog should not allow labels")
+	}
+	if !eventTargetAllowed("ShowScreen", rootNode, roots) {
+		t.Fatal("ShowScreen should allow roots")
+	}
+	if eventTargetAllowed("ShowScreen", childNode, roots) {
+		t.Fatal("ShowScreen should not allow nested widgets")
+	}
+	if eventTargetAllowed("OpenURL", labelNode, roots) {
+		t.Fatal("OpenURL takes no target")
+	}
+	if !eventTargetAllowed("SetText", labelNode, roots) {
+		t.Fatal("SetText should allow labels")
+	}
+	if eventTargetAllowed("SetText", dialogNode, roots) {
+		t.Fatal("SetText should not allow dialogs")
+	}
+	if !eventActionUsesText("SetText") || !eventActionUsesText("OpenURL") || !eventActionUsesText("CopyToClipboard") {
+		t.Fatal("text actions misclassified")
+	}
+	if eventActionUsesText("ShowWidget") || eventActionUsesText("QuitApp") {
+		t.Fatal("non-text actions misclassified")
+	}
+}
+
+// Building the inspector for a node whose event target was deleted must
+// not panic (missing-target warning path).
+func TestInspectorMissingEventTarget(t *testing.T) {
+	a := test.NewApp()
+	d := NewDesigner(a.NewWindow("missing"))
+	btn := model.NewNode(model.TypeButton)
+	btn.Text = "Broken"
+	btn.SetString("onTapped.action", "ShowDialog")
+	btn.SetString("onTapped.target", "deleted-node-id")
+	d.roots = []*model.WidgetNode{btn}
+	d.setSelected(btn)
+	d.rebuildInspector()
+}

@@ -56,13 +56,17 @@ edit properties in the inspector, then export ready-to-run Go code.
 - **Live preview** — open the design in its own window with real,
   interactive widgets (Preview button, light/dark app themes included).
 - **Event actions** — every widget event (`onTapped`, `onChanged`,
-  `onSelected`, …) can carry an action instead of a TODO stub: show a
-  dialog, show/hide/toggle a widget, enable/disable a widget, set a
-  widget's text (with `{value}` for the event value), set a progress
-  value, or open a URL. Pick the action, target widget and text in the
-  inspector's Events section. Actions run identically in the Live
-  Preview and in the exported program; leaving the action as *None*
-  keeps the classic TODO handler.
+  `onSelected`, Tree/Form events included) can carry an action instead
+  of a TODO stub: show a dialog, show/hide/toggle a widget, enable/
+  disable a widget, set a widget's text (with `{value}` for the event
+  value), set a progress value, open a URL, focus a widget, copy text
+  to the clipboard, refresh a widget, quit, or switch screens
+  (top-level widgets act as screens). Pick the action, target widget
+  and text in the inspector's Events section — the target picker is
+  filtered per action — or write a snippet of custom Go code as the
+  handler body. Actions run identically in the Live Preview and in the
+  exported program; leaving the action as *None* keeps the classic
+  TODO handler.
 - **Export Go code** — complete runnable `package main`, a UI-only
   `ui.go`, or a complete program plus a separate `handlers.go` declaring
   every event handler variable for you to implement (action handlers are

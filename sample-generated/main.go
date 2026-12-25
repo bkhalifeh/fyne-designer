@@ -5,6 +5,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -17,6 +18,8 @@ func main() {
 	w.Resize(fyne.NewSize(900, 640))
 	w.ShowAndRun()
 }
+
+var showHelloDialog func()
 
 func makeUI() fyne.CanvasObject {
 	// label1 (Label)
@@ -96,14 +99,24 @@ func makeUI() fyne.CanvasObject {
 	label7 := widget.NewLabelWithStyle("Tip: click a palette item to add it (or drag it onto the canvas), then edit properties on the right.", fyne.TextAlignLeading, fyne.TextStyle{})
 	label7.Wrapping = fyne.TextWrapOff
 	label7.Truncation = fyne.TextTruncateEllipsis
-	onEntry1Changed = func(string) {
-		// TODO: implement the onChanged handler for entry1.
+	// helloDialog (Dialog helloDialog)
+	helloDialog := widget.NewLabel("Dialog: Information")
+	// Call showHelloDialog() to display this dialog.
+	showHelloDialog = func() {
+		if ws := fyne.CurrentApp().Driver().AllWindows(); len(ws) > 0 {
+			dialog.NewInformation("Hello!", "Thanks for trying Fyne Designer!", ws[0]).Show()
+		}
+	}
+	onEntry1Changed = func(value string) {
+		if t, ok := any(label1).(interface{ SetText(string) }); ok {
+			t.SetText("Welcome, " + value + "!")
+		}
 	}
 	onCheck1Changed = func(bool) {
 		// TODO: implement the onChanged handler for check1.
 	}
 	onButton1Tapped = func() {
-		// TODO: implement the onTapped handler for button1.
+		showHelloDialog()
 	}
 	onEntry2Changed = func(string) {
 		// TODO: implement the onChanged handler for entry2.
@@ -138,5 +151,8 @@ func makeUI() fyne.CanvasObject {
 	content.Add(hbox1)
 	label7.Move(fyne.NewPos(30, 580))
 	content.Add(label7)
+	helloDialog.Move(fyne.NewPos(600, 435))
+	helloDialog.Resize(fyne.NewSize(330, 200))
+	content.Add(helloDialog)
 	return content
 }

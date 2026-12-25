@@ -6,6 +6,9 @@
 _genout/
 _genout2/
 _genout3/
+_genout5/
+_genout4split/
+_genout4/
 
 # OS noise
 .DS_Store
